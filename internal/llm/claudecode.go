@@ -393,14 +393,14 @@ func parseClaudeCode(name string, data []byte, onDelta func(string)) (*Result, e
 	// intermediate assistant text from a host-tools run, so only fall back to
 	// them when the CLI did not report a result.
 	content := resultText
-	if content == "" {
+	if content == "" && !sawResult {
 		content = streamed
 	}
-	if content == "" {
+	if content == "" && !sawResult {
 		content = assistantText
 	}
 
-	if authError == "authentication_failed" || looksLikeLoginError(resultText) {
+	if authError == "authentication_failed" || (resultError && looksLikeLoginError(resultText)) {
 		return nil, fmt.Errorf("%s: Claude Code is not logged in; run `claude` and use /login, then retry", name)
 	}
 	if resultError {

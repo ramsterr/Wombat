@@ -75,6 +75,13 @@ type Agent struct {
 	steerMu sync.Mutex
 	steer   []string
 
+	// hostMu guards the per-request state for providers that drive their own
+	// tool loop (claude-code). hostSeen is the repeated-call guard and
+	// hostCalls names the synthetic tool-call IDs recorded in the session.
+	hostMu    sync.Mutex
+	hostSeen  map[string]int
+	hostCalls int
+
 	// visualPending holds artifacts the user has not seen yet. The review runs
 	// when the model has finished the run, not after the first page.
 	visualPending []visualArtifact
@@ -578,6 +585,11 @@ func (a *Agent) spillDir() string {
 // note (todo list) rides as a trailing user message so the system prompt
 // stays byte-stable and the provider's prompt cache keeps its prefix.
 func (a *Agent) request(system string, tools []llm.Tool) llm.Request {
+	a.hostMu.Lock()
+	a.hostSeen = map[string]int{}
+	a.hostCalls = 0
+	a.hostMu.Unlock()
+
 	execHost := func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 		for _, t := range tools {
 			if t.Name == name {
@@ -930,11 +942,23 @@ func (a *Agent) execTool(ctx context.Context, tc llm.ToolCall) (string, error) {
 // tool still goes through Wombat's permission gate, hooks, and trace, and its
 // output is redacted and truncated the same way as a normal call.
 func (a *Agent) executeHostTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	tc := llm.ToolCall{Name: name, Arguments: string(args)}
+	a.hostMu.Lock()
+	a.hostCalls++
+	callID := fmt.Sprintf("host_%d", a.hostCalls)
+	if a.hostSeen == nil {
+		a.hostSeen = map[string]int{}
+	}
+	key := normalizedCallKey(name, string(args))
+	a.hostSeen[key]++
+	blocked := a.hostSeen[key] > maxRepeatedToolCall
+	a.hostMu.Unlock()
+
+	tc := llm.ToolCall{ID: callID, Name: name, Arguments: string(args)}
 	if a.Hooks.OnTool != nil {
 		a.Hooks.OnTool(name, toolDetail(tc))
 	}
-	r := a.callTool(ctx, tc, false)
+	r := a.callTool(ctx, tc, blocked)
+	a.recordHostTool(tc, r.content)
 	a.Trace.Emit("tool_end", map[string]any{
 		"name": name, "duration_ms": r.duration.Milliseconds(),
 		"result_bytes": len(r.content),
@@ -943,6 +967,17 @@ func (a *Agent) executeHostTool(ctx context.Context, name string, args json.RawM
 		a.Hooks.OnToolResult(name, r.content, r.duration)
 	}
 	return r.content, nil
+}
+
+// recordHostTool keeps the session's tool_call/tool_result pairing valid for
+// the next turn. The provider already has the result it needs; this copy is
+// only for Wombat's history and the rendered transcript.
+func (a *Agent) recordHostTool(tc llm.ToolCall, content string) {
+	if a.Sess == nil {
+		return
+	}
+	_ = a.Sess.Append(llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{tc}})
+	_ = a.Sess.Append(llm.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Name, Content: content})
 }
 
 func toolDetail(tc llm.ToolCall) string {

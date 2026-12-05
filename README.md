@@ -356,7 +356,7 @@ Optional settings live on the provider in `~/.wombat/config.json`:
   whose tools enforce Wombat's own `permissions`. Set `default` or
   `acceptEdits` to add Claude Code's gate on top.
 - `model` is a Claude Code alias (`sonnet`, `opus`, `haiku`, `fable`) or a full
-  model ID. Set it to an empty string to use Claude Code's own default.
+  model ID. Wombat requires a model to be selected.
 
 If the first run reports `Claude Code is not logged in`, run `claude` once and
 use `/login`.

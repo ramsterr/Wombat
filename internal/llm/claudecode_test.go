@@ -305,3 +305,73 @@ func TestClaudeCodeRejectsToolsWithoutExecutor(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestClaudeCodeDoesNotUseIntermediateTextAfterResult(t *testing.T) {
+	bin := fakeClaude(t, `cat >/dev/null
+cat <<'EOF'
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"I will read the file."}}}
+{"type":"result","is_error":false,"result":""}
+EOF
+`)
+	p := newClaudeCode("claude-code", &config.Provider{Command: bin})
+	res, err := p.Chat(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err == nil {
+		t.Fatalf("expected an empty-result error, got %q", res.Content)
+	}
+	if !strings.Contains(err.Error(), "returned no text") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestClaudeCodeUsesStreamedTextWithoutResultEvent(t *testing.T) {
+	bin := fakeClaude(t, `cat >/dev/null
+cat <<'EOF'
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"streamed answer"}}}
+EOF
+`)
+	p := newClaudeCode("claude-code", &config.Provider{Command: bin})
+	res, err := p.Chat(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "streamed answer" {
+		t.Fatalf("content = %q", res.Content)
+	}
+}
+
+func TestClaudeCodeKeepsSuccessfulLoginText(t *testing.T) {
+	bin := fakeClaude(t, `cat >/dev/null
+cat <<'EOF'
+{"type":"result","is_error":false,"result":"Show a login button when the user is not logged in."}
+EOF
+`)
+	p := newClaudeCode("claude-code", &config.Provider{Command: bin})
+	res, err := p.Chat(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "not logged in") {
+		t.Fatalf("content = %q", res.Content)
+	}
+}
+
+func TestClaudeCodeResultErrorWithLoginTextIsLoginFailure(t *testing.T) {
+	bin := fakeClaude(t, `cat >/dev/null
+cat <<'EOF'
+{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}
+EOF
+`)
+	p := newClaudeCode("claude-code", &config.Provider{Command: bin})
+	_, err := p.Chat(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "not logged in") {
+		t.Fatalf("error = %v", err)
+	}
+}
