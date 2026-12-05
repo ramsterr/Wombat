@@ -309,7 +309,7 @@ func (b *bridge) missingKey() string {
 	if pc == nil {
 		return b.cfg.Provider
 	}
-	if b.cfg.APIKey(b.cfg.Provider, pc) != "" || bridgeProviderIsLocal(b.cfg.Provider, pc) {
+	if b.cfg.APIKey(b.cfg.Provider, pc) != "" || bridgeProviderIsLocal(b.cfg.Provider, pc) || config.NoKey(b.cfg.Provider, pc) {
 		return ""
 	}
 	return b.cfg.Provider
@@ -1086,6 +1086,9 @@ func (b *bridge) listProviders() {
 	items := make([]bridgeListItem, 0, len(list))
 	for _, name := range list {
 		pc := b.cfg.Providers[name]
+		if pc != nil && pc.Disabled {
+			continue
+		}
 		detail := ""
 		if pc != nil {
 			detail = pc.Kind + " · " + pc.BaseURL
@@ -1110,7 +1113,10 @@ func providerConfigured(cfg *config.Config, name string, pc *config.Provider) bo
 	if pc == nil {
 		return false
 	}
-	return cfg.APIKey(name, pc) != "" || bridgeProviderIsLocal(name, pc)
+	if pc.Disabled {
+		return false
+	}
+	return cfg.APIKey(name, pc) != "" || bridgeProviderIsLocal(name, pc) || config.NoKey(name, pc)
 }
 
 func applyProviderForm(cfg *config.Config, name, baseURL, apiKey string) {

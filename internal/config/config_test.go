@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -222,5 +223,42 @@ func TestFullWorkersDefaultOn(t *testing.T) {
 	cfg.WorkerFullAccess = &off
 	if cfg.FullWorkers() {
 		t.Fatal("worker_full_access=false should disable full access")
+	}
+}
+func TestClaudeCodePresetIsKeyless(t *testing.T) {
+	preset, ok := PresetByName("claude-code")
+	if !ok {
+		t.Fatal("claude-code preset missing")
+	}
+	if preset.Kind != "claude-code" || !preset.NoKey {
+		t.Fatalf("preset = %+v", preset)
+	}
+	cfg := Defaults()
+	pc := cfg.Providers["claude-code"]
+	if pc == nil || pc.Kind != "claude-code" {
+		t.Fatalf("provider = %+v", pc)
+	}
+	if key := cfg.APIKey("claude-code", pc); key != "" {
+		t.Fatalf("api key = %q", key)
+	}
+	if !NoKey("claude-code", pc) {
+		t.Fatal("claude-code should need no API key")
+	}
+	if NoKey("openai", cfg.Providers["openai"]) {
+		t.Fatal("openai needs an API key")
+	}
+}
+
+func TestDisabledActiveProviderIsRejected(t *testing.T) {
+	cfg := Defaults()
+	cfg.Provider = "claude-code"
+	cfg.Providers["claude-code"].Disabled = true
+	_, _, err := cfg.Active()
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("error = %v", err)
+	}
+	cfg.Providers["claude-code"].Disabled = false
+	if _, _, err := cfg.Active(); err != nil {
+		t.Fatalf("enabled provider should load: %v", err)
 	}
 }

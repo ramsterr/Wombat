@@ -103,7 +103,7 @@ func newModelsFor(opt Options, provider string) modelsModel {
 func (m modelsModel) missingKey() string {
 	name := m.provider()
 	pc := m.providerConfig(name)
-	if m.opt.Cfg.APIKey(name, pc) == "" && !providerIsLocal(name, pc) {
+	if m.opt.Cfg.APIKey(name, pc) == "" && !providerIsLocal(name, pc) && !config.NoKey(name, pc) {
 		return name
 	}
 	return ""

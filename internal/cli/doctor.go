@@ -62,7 +62,11 @@ func cmdDoctor(_ []string) error {
 			src = ", models.dev"
 		}
 		fmt.Println("  model     " + bold(model) + dim(fmt.Sprintf(" (ctx %s%s)", humanTokens(caps.Context), src)))
-		fmt.Println("  api key   " + redactKey(cfg.APIKey(active, activeConf)))
+		if config.NoKey(active, activeConf) {
+			fmt.Println("  auth      " + green("Claude Code login") + dim(" — no API key"))
+		} else {
+			fmt.Println("  api key   " + redactKey(cfg.APIKey(active, activeConf)))
+		}
 	}
 
 	fmt.Println()
@@ -125,6 +129,40 @@ func cmdDoctor(_ []string) error {
 			preview = " · " + clipLine(strings.Join(models[:n], ", "), 70)
 		}
 		fmt.Printf("  %s %-9s %s%s\n", green("✓"), p.Name, dim(fmt.Sprintf("%d models", len(models))), dim(preview))
+	}
+
+	fmt.Println()
+	fmt.Println(bold("claude-code (optional)"))
+	if pc := cfg.Providers["claude-code"]; pc == nil {
+		fmt.Println("  status    " + dim("not configured"))
+	} else if pc.Disabled {
+		fmt.Println("  status    " + yellow("disabled") + dim(" — enable with `wombat config set providers.claude-code.disabled false`"))
+	} else {
+		ccCtx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
+		check := llm.CheckClaudeCode(ccCtx, pc)
+		ccancel()
+		if check.Err != nil {
+			fmt.Println("  binary    " + red(check.Err.Error()))
+		} else {
+			version := ""
+			if check.Version != "" {
+				version = dim(" — " + check.Version)
+			}
+			fmt.Println("  binary    " + check.Command + version)
+			if len(check.MissingFlags) > 0 {
+				fmt.Println("  flags     " + red("missing "+strings.Join(check.MissingFlags, ", ")) + dim(" — update Claude Code"))
+			} else {
+				fmt.Println("  flags     " + green("ok"))
+			}
+			switch {
+			case check.LoggedIn == nil:
+				fmt.Println("  login     " + dim("unknown — run `claude auth status`"))
+			case *check.LoggedIn:
+				fmt.Println("  login     " + green("logged in"))
+			default:
+				fmt.Println("  login     " + yellow("not logged in") + dim(" — run `claude auth login`"))
+			}
+		}
 	}
 
 	fmt.Println()

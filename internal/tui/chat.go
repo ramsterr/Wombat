@@ -532,6 +532,9 @@ func (c *chat) rebuild(reset bool) error {
 	if !ok {
 		return fmt.Errorf("provider %q not found — run `wombat setup`", c.provName)
 	}
+	if pc.Disabled {
+		return fmt.Errorf("provider %q is disabled — pick another with /provider", c.provName)
+	}
 	if c.modelName == "" {
 		return fmt.Errorf("no model selected — pick one with /model")
 	}
@@ -545,7 +548,7 @@ func (c *chat) rebuild(reset bool) error {
 	}
 	c.updatePlaceholder()
 	key := c.cfg.APIKey(c.provName, pc)
-	if key == "" && !providerIsLocal(c.provName, pc) {
+	if key == "" && !providerIsLocal(c.provName, pc) && !config.NoKey(c.provName, pc) {
 		c.missingKey = c.provName
 		c.closeAgent()
 		c.window = tokens.WindowFor(c.provName, c.modelName)
@@ -1347,7 +1350,7 @@ func (c *chat) missingProviderKey() string {
 	if pc == nil {
 		return c.provName
 	}
-	if c.cfg.APIKey(c.provName, pc) == "" && !providerIsLocal(c.provName, pc) {
+	if c.cfg.APIKey(c.provName, pc) == "" && !providerIsLocal(c.provName, pc) && !config.NoKey(c.provName, pc) {
 		return c.provName
 	}
 	return ""
