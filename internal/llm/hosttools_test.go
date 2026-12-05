@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -161,5 +162,29 @@ func TestHostToolNames(t *testing.T) {
 	want := "mcp__wombat__bash,mcp__wombat__edit"
 	if got := strings.Join(names, ","); got != want {
 		t.Fatalf("names = %q, want %q", got, want)
+	}
+}
+
+func TestWriteHostToolConfigIsOwnerOnly(t *testing.T) {
+	const content = `{"mcpServers":{"wombat":{"type":"http","url":"http://127.0.0.1:1/mcp/token","headers":{"Authorization":"Bearer token"}}}}`
+	path, err := writeHostToolConfig(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("mode = %o, want 600", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != content {
+		t.Fatalf("content = %s", data)
 	}
 }

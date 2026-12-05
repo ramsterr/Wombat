@@ -116,8 +116,9 @@ func startHostToolServer(ctx context.Context, tools []Tool, exec func(context.Co
 	return s, nil
 }
 
-// configJSON is the --mcp-config value. --strict-mcp-config on the CLI keeps
-// every other user or project MCP server out of the run.
+// configJSON builds the MCP config. The caller writes it to a 0600 temp file
+// for --mcp-config so the bearer token never appears in the process list;
+// --strict-mcp-config on the CLI keeps every other MCP server out of the run.
 func (s *hostToolServer) configJSON() string {
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
