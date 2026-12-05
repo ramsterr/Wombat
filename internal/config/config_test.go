@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -245,5 +246,19 @@ func TestClaudeCodePresetIsKeyless(t *testing.T) {
 	}
 	if NoKey("openai", cfg.Providers["openai"]) {
 		t.Fatal("openai needs an API key")
+	}
+}
+
+func TestDisabledActiveProviderIsRejected(t *testing.T) {
+	cfg := Defaults()
+	cfg.Provider = "claude-code"
+	cfg.Providers["claude-code"].Disabled = true
+	_, _, err := cfg.Active()
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("error = %v", err)
+	}
+	cfg.Providers["claude-code"].Disabled = false
+	if _, _, err := cfg.Active(); err != nil {
+		t.Fatalf("enabled provider should load: %v", err)
 	}
 }

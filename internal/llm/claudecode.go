@@ -54,17 +54,75 @@ func (c *claudeCode) ListModels(ctx context.Context) ([]string, error) {
 }
 
 func (c *claudeCode) checkBinary() error {
+	_, err := c.binaryPath()
+	return err
+}
+
+func (c *claudeCode) binaryPath() (string, error) {
 	bin := c.bin
 	if strings.ContainsAny(bin, `/\`) {
 		if info, err := os.Stat(bin); err != nil || info.IsDir() {
-			return fmt.Errorf("%s: Claude Code binary %q not found; install Claude Code or set providers.%s.command", c.name, bin, c.name)
+			return "", fmt.Errorf("%s: Claude Code binary %q not found; install Claude Code or set providers.%s.command", c.name, bin, c.name)
 		}
-		return nil
+		return bin, nil
 	}
-	if _, err := exec.LookPath(bin); err != nil {
-		return fmt.Errorf("%s: Claude Code binary %q not found in PATH; install Claude Code or set providers.%s.command", c.name, bin, c.name)
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return "", fmt.Errorf("%s: Claude Code binary %q not found in PATH; install Claude Code or set providers.%s.command", c.name, bin, c.name)
 	}
-	return nil
+	return path, nil
+}
+
+// ClaudeCodeCheck is the diagnostic view of the optional CLI dependency.
+type ClaudeCodeCheck struct {
+	Command      string
+	Version      string
+	MissingFlags []string
+	LoggedIn     *bool
+	Err          error
+}
+
+// CheckClaudeCode inspects the binary, its version, the flags the bridge
+// needs, and the CLI login. It does not call the model, so it spends no
+// subscription usage.
+func CheckClaudeCode(ctx context.Context, pc *config.Provider) ClaudeCodeCheck {
+	c := newClaudeCode("claude-code", pc)
+	out := ClaudeCodeCheck{Command: c.bin}
+	path, err := c.binaryPath()
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	out.Command = path
+
+	checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if raw, err := exec.CommandContext(checkCtx, path, "--version").Output(); err == nil {
+		out.Version = strings.TrimSpace(string(raw))
+	} else {
+		out.Err = fmt.Errorf("claude-code: reading version: %w", err)
+		return out
+	}
+	raw, err := exec.CommandContext(checkCtx, path, "--help").Output()
+	if err != nil {
+		out.Err = fmt.Errorf("claude-code: reading flags: %w", err)
+		return out
+	}
+	help := string(raw)
+	for _, flag := range []string{"--mcp-config", "--tools", "--strict-mcp-config", "--setting-sources", "--permission-mode", "--include-partial-messages"} {
+		if !strings.Contains(help, flag) {
+			out.MissingFlags = append(out.MissingFlags, flag)
+		}
+	}
+	if raw, _ := exec.CommandContext(checkCtx, path, "auth", "status").CombinedOutput(); len(raw) > 0 {
+		var status struct {
+			LoggedIn bool `json:"loggedIn"`
+		}
+		if json.Unmarshal(raw, &status) == nil {
+			out.LoggedIn = &status.LoggedIn
+		}
+	}
+	return out
 }
 
 const hostToolsSystemNote = "The tools available to you are Wombat's tools, exposed over MCP with the prefix mcp__wombat__ (for example mcp__wombat__bash and mcp__wombat__edit). Use them for all file, shell, and MCP work; Claude Code's built-in tools are disabled for this run."

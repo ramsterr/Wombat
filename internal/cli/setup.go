@@ -34,6 +34,13 @@ type providerChoice struct {
 	models []string
 }
 
+// providerEnabled reports whether a preset should be offered. A provider with
+// disabled=true is a local kill switch for an opt-in integration.
+func providerEnabled(cfg *config.Config, name string) bool {
+	pc := cfg.Providers[name]
+	return pc == nil || !pc.Disabled
+}
+
 // openCodeAppKeys reads API keys stored by the OpenCode app so setup can
 // reuse them without asking the user to paste anything.
 func openCodeAppKeys() map[string]string {
@@ -154,7 +161,7 @@ func cmdSetup(_ []string) error {
 
 	var choices []providerChoice
 	for _, p := range config.Presets {
-		if !p.Local {
+		if !p.Local || !providerEnabled(cfg, p.Name) {
 			continue
 		}
 		models, err := probeEndpoint(ctx, p.Kind, p.Base)
@@ -163,7 +170,7 @@ func cmdSetup(_ []string) error {
 		}
 	}
 	for _, p := range config.Presets {
-		if !p.Local {
+		if !p.Local && providerEnabled(cfg, p.Name) {
 			choices = append(choices, providerChoice{name: p.Name, preset: p})
 		}
 	}

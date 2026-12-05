@@ -59,6 +59,9 @@ func newProviders(opt Options) providersModel {
 		if name == "" || seen[name] {
 			return
 		}
+		if pc != nil && pc.Disabled {
+			return
+		}
 		seen[name] = true
 		item := providerItem{name: name, kind: "openai", base: ""}
 		if pc != nil {

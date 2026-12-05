@@ -23,6 +23,10 @@ type Provider struct {
 	// own permission gate runs inside every MCP tool call; set a mode to add
 	// Claude Code's gate on top. The text-only path keeps the CLI default.
 	PermissionMode string `json:"permission_mode,omitempty"`
+	// Disabled hides a provider from setup and the provider pickers and makes
+	// selection fail clearly. It is the local kill switch for an opt-in
+	// provider such as claude-code.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 const (
@@ -332,6 +336,12 @@ func (c *Config) Active() (name string, p *Provider, err error) {
 	p, ok := c.Providers[name]
 	if !ok {
 		return "", nil, fmt.Errorf("unknown provider %q: run `wombat setup`", name)
+	}
+	if p == nil {
+		return "", nil, fmt.Errorf("provider %q has no configuration: run `wombat setup`", name)
+	}
+	if p.Disabled {
+		return "", nil, fmt.Errorf("provider %q is disabled; enable it with `wombat config set providers.%s.disabled false`", name, name)
 	}
 	return name, p, nil
 }

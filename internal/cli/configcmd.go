@@ -21,27 +21,39 @@ func cmdConfig(args []string) error {
 		return fmt.Errorf("usage: wombat config [set <key> <value>]")
 	}
 	if len(args) < 3 {
-		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>")
+		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>, providers.<name>.disabled")
 	}
 	key, val := args[1], strings.Join(args[2:], " ")
 	switch {
 	case key == "provider":
-		if _, ok := cfg.Providers[val]; !ok {
+		pc, ok := cfg.Providers[val]
+		if !ok {
 			return fmt.Errorf("provider %q not in config: run `wombat setup`", val)
+		}
+		if pc != nil && pc.Disabled {
+			return fmt.Errorf("provider %q is disabled; enable it with `wombat config set providers.%s.disabled false`", val, val)
 		}
 		cfg.Provider = val
 	case key == "model":
 		cfg.Model = val
 	case key == "image_provider":
-		if _, ok := cfg.Providers[val]; !ok {
+		pc, ok := cfg.Providers[val]
+		if !ok {
 			return fmt.Errorf("provider %q not in config: run `wombat setup`", val)
+		}
+		if pc != nil && pc.Disabled {
+			return fmt.Errorf("provider %q is disabled", val)
 		}
 		cfg.ImageProvider = val
 	case key == "image_model":
 		cfg.ImageModel = val
 	case key == "embedding_provider":
-		if _, ok := cfg.Providers[val]; !ok {
+		pc, ok := cfg.Providers[val]
+		if !ok {
 			return fmt.Errorf("provider %q not in config: run `wombat setup`", val)
+		}
+		if pc != nil && pc.Disabled {
+			return fmt.Errorf("provider %q is disabled", val)
 		}
 		cfg.EmbeddingProvider = val
 	case key == "embedding_model":
@@ -205,6 +217,20 @@ func cmdConfig(args []string) error {
 		default:
 			return fmt.Errorf("permission must be allow, ask, or deny")
 		}
+	case strings.HasPrefix(key, "providers.") && strings.HasSuffix(key, ".disabled"):
+		name := strings.TrimSuffix(strings.TrimPrefix(key, "providers."), ".disabled")
+		if name == "" {
+			return fmt.Errorf("provider name is required")
+		}
+		pc, ok := cfg.Providers[name]
+		if !ok || pc == nil {
+			return fmt.Errorf("provider %q not in config: run `wombat setup`", name)
+		}
+		v, err := parseBool(key, val)
+		if err != nil {
+			return err
+		}
+		pc.Disabled = v
 	case key == "max_parallel_scouts", key == "max_parallel_writers", key == "max_parallel_agents",
 		key == "worker_max_steps", key == "worker_token_budget", key == "turn_worker_token_budget",
 		key == "writer_max_steps", key == "writer_token_budget", key == "turn_writer_token_budget":

@@ -207,6 +207,13 @@ func TestNewRoutesClaudeCode(t *testing.T) {
 	}
 }
 
+func TestNewRejectsDisabledProvider(t *testing.T) {
+	_, err := New("claude-code", &config.Provider{Kind: "claude-code", Disabled: true}, "")
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestClaudeCodeHostToolsArgs(t *testing.T) {
 	argsPath := filepath.Join(t.TempDir(), "args")
 	cfgPath := filepath.Join(t.TempDir(), "mcp.json")
@@ -373,5 +380,55 @@ EOF
 	}, nil)
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "not logged in") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestCheckClaudeCodeReportsBinaryFlagsAndLogin(t *testing.T) {
+	bin := fakeClaude(t, `case "$1" in
+  --version) echo "9.9.9 (Fake)"; exit 0 ;;
+  --help) echo "--mcp-config --tools --strict-mcp-config --setting-sources --permission-mode --include-partial-messages"; exit 0 ;;
+  auth) echo '{"loggedIn":true}'; exit 0 ;;
+esac
+exit 1
+`)
+	check := CheckClaudeCode(context.Background(), &config.Provider{Command: bin})
+	if check.Err != nil {
+		t.Fatal(check.Err)
+	}
+	if check.Version != "9.9.9 (Fake)" {
+		t.Fatalf("version = %q", check.Version)
+	}
+	if len(check.MissingFlags) != 0 {
+		t.Fatalf("missing flags = %v", check.MissingFlags)
+	}
+	if check.LoggedIn == nil || !*check.LoggedIn {
+		t.Fatalf("logged in = %v", check.LoggedIn)
+	}
+}
+
+func TestCheckClaudeCodeReportsMissingFlagsAndLogin(t *testing.T) {
+	bin := fakeClaude(t, `case "$1" in
+  --version) echo "1.0.0"; exit 0 ;;
+  --help) echo "usage: claude"; exit 0 ;;
+  auth) echo '{"loggedIn":false}'; exit 0 ;;
+esac
+exit 1
+`)
+	check := CheckClaudeCode(context.Background(), &config.Provider{Command: bin})
+	if check.Err != nil {
+		t.Fatal(check.Err)
+	}
+	if !strings.Contains(strings.Join(check.MissingFlags, ","), "--mcp-config") {
+		t.Fatalf("missing flags = %v", check.MissingFlags)
+	}
+	if check.LoggedIn == nil || *check.LoggedIn {
+		t.Fatalf("logged in = %v", check.LoggedIn)
+	}
+}
+
+func TestCheckClaudeCodeMissingBinary(t *testing.T) {
+	check := CheckClaudeCode(context.Background(), &config.Provider{Command: filepath.Join(t.TempDir(), "nope")})
+	if check.Err == nil {
+		t.Fatal("expected an error for a missing binary")
 	}
 }

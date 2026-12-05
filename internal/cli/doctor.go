@@ -132,6 +132,40 @@ func cmdDoctor(_ []string) error {
 	}
 
 	fmt.Println()
+	fmt.Println(bold("claude-code (optional)"))
+	if pc := cfg.Providers["claude-code"]; pc == nil {
+		fmt.Println("  status    " + dim("not configured"))
+	} else if pc.Disabled {
+		fmt.Println("  status    " + yellow("disabled") + dim(" — enable with `wombat config set providers.claude-code.disabled false`"))
+	} else {
+		ccCtx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
+		check := llm.CheckClaudeCode(ccCtx, pc)
+		ccancel()
+		if check.Err != nil {
+			fmt.Println("  binary    " + red(check.Err.Error()))
+		} else {
+			version := ""
+			if check.Version != "" {
+				version = dim(" — " + check.Version)
+			}
+			fmt.Println("  binary    " + check.Command + version)
+			if len(check.MissingFlags) > 0 {
+				fmt.Println("  flags     " + red("missing "+strings.Join(check.MissingFlags, ", ")) + dim(" — update Claude Code"))
+			} else {
+				fmt.Println("  flags     " + green("ok"))
+			}
+			switch {
+			case check.LoggedIn == nil:
+				fmt.Println("  login     " + dim("unknown — run `claude auth status`"))
+			case *check.LoggedIn:
+				fmt.Println("  login     " + green("logged in"))
+			default:
+				fmt.Println("  login     " + yellow("not logged in") + dim(" — run `claude auth login`"))
+			}
+		}
+	}
+
+	fmt.Println()
 	fmt.Println(bold("session"))
 	m, err := mode.Parse(cfg.Mode)
 	if err != nil {

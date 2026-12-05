@@ -38,6 +38,9 @@ All notable changes to Wombat are recorded here. The format follows
   `WOMBAT_CLAUDE_BIN`) and `permission_mode` (`--permission-mode`) settings.
   This depends on Anthropic's Claude Code runtime rather than the API, and
   Anthropic has not publicly approved third-party use of subscription logins.
+  Providers can be disabled with `wombat config set providers.<name>.disabled
+  true`, and `wombat doctor` now checks the Claude Code binary, required flags,
+  and login.
 - **Mid-run steering.** Typing while a run is active now queues the message
   for the agent (`enter`) instead of being ignored; it joins between steps,
   after the current tool batch has committed, so tool pairing never breaks.

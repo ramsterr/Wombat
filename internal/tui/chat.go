@@ -532,6 +532,9 @@ func (c *chat) rebuild(reset bool) error {
 	if !ok {
 		return fmt.Errorf("provider %q not found — run `wombat setup`", c.provName)
 	}
+	if pc.Disabled {
+		return fmt.Errorf("provider %q is disabled — pick another with /provider", c.provName)
+	}
 	if c.modelName == "" {
 		return fmt.Errorf("no model selected — pick one with /model")
 	}

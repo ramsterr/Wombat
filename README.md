@@ -366,6 +366,17 @@ Anthropic has not publicly approved third-party products using subscription
 logins this way (OpenCode ships a similar integration), so it can change or
 stop working. The API-key providers remain the supported route.
 
+Disable the provider without removing it:
+
+```sh
+wombat config set providers.claude-code.disabled true
+```
+
+It then disappears from `wombat setup` and `/provider`, and runs that still
+point at it fail with a clear message. Set it to `false` to restore it.
+`wombat doctor` shows whether the binary, the required flags, and the CLI login
+are ready.
+
 ### Web search and fetch
 
 `websearch` runs the available backends in parallel — Brave, Serper, Exa, and

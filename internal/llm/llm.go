@@ -86,6 +86,12 @@ type Provider interface {
 var UserAgent = "wombat/dev"
 
 func New(name string, pc *config.Provider, apiKey string) (Provider, error) {
+	if pc == nil {
+		return nil, fmt.Errorf("provider %q has no configuration", name)
+	}
+	if pc.Disabled {
+		return nil, fmt.Errorf("provider %q is disabled; enable it with `wombat config set providers.%s.disabled false`", name, name)
+	}
 	var p Provider
 	switch pc.Kind {
 	case "openai":

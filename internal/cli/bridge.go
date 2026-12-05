@@ -1086,6 +1086,9 @@ func (b *bridge) listProviders() {
 	items := make([]bridgeListItem, 0, len(list))
 	for _, name := range list {
 		pc := b.cfg.Providers[name]
+		if pc != nil && pc.Disabled {
+			continue
+		}
 		detail := ""
 		if pc != nil {
 			detail = pc.Kind + " · " + pc.BaseURL
@@ -1108,6 +1111,9 @@ func providerConfigured(cfg *config.Config, name string, pc *config.Provider) bo
 		}
 	}
 	if pc == nil {
+		return false
+	}
+	if pc.Disabled {
 		return false
 	}
 	return cfg.APIKey(name, pc) != "" || bridgeProviderIsLocal(name, pc) || config.NoKey(name, pc)
