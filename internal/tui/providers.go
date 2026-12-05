@@ -28,9 +28,14 @@ func (p providerItem) Title() string {
 }
 
 func (p providerItem) Description() string {
-	parts := []string{p.kind, hostOf(p.base)}
+	parts := []string{p.kind}
+	if p.base != "" {
+		parts = append(parts, hostOf(p.base))
+	}
 	if p.hasKey {
 		parts = append(parts, "key set")
+	} else if preset, ok := config.PresetByName(p.name); ok && preset.NoKey {
+		parts = append(parts, "login")
 	} else {
 		parts = append(parts, "no key")
 	}

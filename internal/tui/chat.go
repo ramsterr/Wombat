@@ -545,7 +545,7 @@ func (c *chat) rebuild(reset bool) error {
 	}
 	c.updatePlaceholder()
 	key := c.cfg.APIKey(c.provName, pc)
-	if key == "" && !providerIsLocal(c.provName, pc) {
+	if key == "" && !providerIsLocal(c.provName, pc) && !config.NoKey(c.provName, pc) {
 		c.missingKey = c.provName
 		c.closeAgent()
 		c.window = tokens.WindowFor(c.provName, c.modelName)
@@ -1347,7 +1347,7 @@ func (c *chat) missingProviderKey() string {
 	if pc == nil {
 		return c.provName
 	}
-	if c.cfg.APIKey(c.provName, pc) == "" && !providerIsLocal(c.provName, pc) {
+	if c.cfg.APIKey(c.provName, pc) == "" && !providerIsLocal(c.provName, pc) && !config.NoKey(c.provName, pc) {
 		return c.provName
 	}
 	return ""

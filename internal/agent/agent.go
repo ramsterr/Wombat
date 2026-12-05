@@ -578,19 +578,32 @@ func (a *Agent) spillDir() string {
 // note (todo list) rides as a trailing user message so the system prompt
 // stays byte-stable and the provider's prompt cache keeps its prefix.
 func (a *Agent) request(system string, tools []llm.Tool) llm.Request {
-	return llm.Request{
-		Model:       a.Model,
-		System:      system,
-		Messages:    a.requestMessagesWithState(),
-		Tools:       tools,
-		NumCtx:      a.NumCtx,
-		MaxTokens:   a.MaxTokens,
-		Reasoning:   a.Reasoning,
-		SessionID:   a.Sess.ID(),
-		OnReasoning: a.Hooks.OnReasoning,
-		OnReset:     a.Hooks.OnReset,
-		OnRetry:     a.Hooks.OnRetry,
+	execHost := func(ctx context.Context, name string, args json.RawMessage) (string, error) {
+		for _, t := range tools {
+			if t.Name == name {
+				return a.executeHostTool(ctx, name, args)
+			}
+		}
+		return "", fmt.Errorf("unknown tool %q", name)
 	}
+	req := llm.Request{
+		Model:        a.Model,
+		System:       system,
+		Messages:     a.requestMessagesWithState(),
+		Tools:        tools,
+		NumCtx:       a.NumCtx,
+		MaxTokens:    a.MaxTokens,
+		Reasoning:    a.Reasoning,
+		SessionID:    a.Sess.ID(),
+		ToolExecutor: execHost,
+		OnReasoning:  a.Hooks.OnReasoning,
+		OnReset:      a.Hooks.OnReset,
+		OnRetry:      a.Hooks.OnRetry,
+	}
+	if a.Env != nil {
+		req.Cwd = a.Env.Dir
+	}
+	return req
 }
 
 // requestMessagesWithState appends the per-step state note after the
@@ -910,6 +923,26 @@ func (a *Agent) execTool(ctx context.Context, tc llm.ToolCall) (string, error) {
 		names = append(names, tool.Name())
 	}
 	return "", fmt.Errorf("unknown tool %q; available tools: %s", tc.Name, strings.Join(names, ", "))
+}
+
+// executeHostTool runs one tool for a provider that drives its own tool loop,
+// such as the Claude Code bridge. The provider only sees text results; the
+// tool still goes through Wombat's permission gate, hooks, and trace, and its
+// output is redacted and truncated the same way as a normal call.
+func (a *Agent) executeHostTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	tc := llm.ToolCall{Name: name, Arguments: string(args)}
+	if a.Hooks.OnTool != nil {
+		a.Hooks.OnTool(name, toolDetail(tc))
+	}
+	r := a.callTool(ctx, tc, false)
+	a.Trace.Emit("tool_end", map[string]any{
+		"name": name, "duration_ms": r.duration.Milliseconds(),
+		"result_bytes": len(r.content),
+	})
+	if a.Hooks.OnToolResult != nil {
+		a.Hooks.OnToolResult(name, r.content, r.duration)
+	}
+	return r.content, nil
 }
 
 func toolDetail(tc llm.ToolCall) string {

@@ -309,6 +309,63 @@ Show the current configuration:
 wombat config
 ```
 
+### Claude Code as a provider
+
+When Claude Code is installed and logged in (`claude`), Wombat can drive it as
+a provider. `wombat setup` lists `claude-code`, and it needs no API key.
+
+```sh
+wombat setup                      # choose claude-code, then a model alias
+wombat config set provider claude-code
+```
+
+On each turn Wombat renders the conversation, starts a loopback MCP endpoint
+that exposes its tools, and runs
+`claude -p --output-format stream-json --no-session-persistence` with Claude
+Code's built-in tools disabled. Claude plans and chooses calls, but every
+`mcp__wombat__*` call comes back into Wombat: the normal permission gate,
+checkpoints, hooks, output redaction, and `mcp_servers` tools all run exactly
+as they do with a hosted model. Claude Code's user/project settings, skills,
+and extra MCP servers are disabled for the run, so Wombat remains the only
+harness and the only permission system.
+
+The provider is turn-level: Wombat does not reuse Claude Code's own session,
+and it sends its history on every turn. Sampling options such as temperature
+are not forwarded, and image attachments produced by a tool are not sent to
+Claude Code yet (text results are).
+
+Optional settings live on the provider in `~/.wombat/config.json`:
+
+```json
+{
+  "providers": {
+    "claude-code": {
+      "kind": "claude-code",
+      "command": "/path/to/claude",
+      "permission_mode": ""
+    }
+  }
+}
+```
+
+- `command` points at the CLI. `WOMBAT_CLAUDE_BIN` overrides it, then `claude`
+  is looked up on `PATH`.
+- `permission_mode` is passed to `--permission-mode` when set. Leave it empty
+  to let Wombat's permissions be the only gate: the CLI runs with
+  `bypassPermissions`, but it can only see the loopback `wombat` MCP server,
+  whose tools enforce Wombat's own `permissions`. Set `default` or
+  `acceptEdits` to add Claude Code's gate on top.
+- `model` is a Claude Code alias (`sonnet`, `opus`, `haiku`, `fable`) or a full
+  model ID. Set it to an empty string to use Claude Code's own default.
+
+If the first run reports `Claude Code is not logged in`, run `claude` once and
+use `/login`.
+
+This mode depends on Anthropic's Claude Code runtime rather than the API.
+Anthropic has not publicly approved third-party products using subscription
+logins this way (OpenCode ships a similar integration), so it can change or
+stop working. The API-key providers remain the supported route.
+
 ### Web search and fetch
 
 `websearch` runs the available backends in parallel — Brave, Serper, Exa, and

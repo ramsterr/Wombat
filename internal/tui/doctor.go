@@ -83,6 +83,9 @@ func runCheck(opt Options, idx int) tea.Cmd {
 				}
 			}
 			key := cfg.APIKey(cfg.Provider, pc)
+			if config.NoKey(cfg.Provider, pc) {
+				return checkResultMsg{idx: idx, ok: true, detail: "Claude Code login, no key needed"}
+			}
 			if key == "" && !strings.Contains(pc.BaseURL, "127.0.0.1") && !strings.Contains(pc.BaseURL, "localhost") {
 				return checkResultMsg{idx: idx, ok: false, detail: "no API key for " + cfg.Provider}
 			}

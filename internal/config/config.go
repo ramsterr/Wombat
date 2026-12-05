@@ -15,6 +15,14 @@ type Provider struct {
 	APIKey  string   `json:"api_key,omitempty"`
 	Models  []string `json:"models,omitempty"`
 	NumCtx  int      `json:"num_ctx,omitempty"`
+	// Command overrides the binary for providers that drive a local CLI,
+	// currently claude-code. Empty uses WOMBAT_CLAUDE_BIN or "claude".
+	Command string `json:"command,omitempty"`
+	// PermissionMode is passed to Claude Code (`--permission-mode`). In the
+	// tool-bridge mode an empty value uses bypassPermissions because Wombat's
+	// own permission gate runs inside every MCP tool call; set a mode to add
+	// Claude Code's gate on top. The text-only path keeps the CLI default.
+	PermissionMode string `json:"permission_mode,omitempty"`
 }
 
 const (
@@ -84,6 +92,9 @@ type Preset struct {
 	Base   string
 	KeyEnv string
 	Local  bool
+	// NoKey marks a provider whose credentials come from somewhere other
+	// than an API key Wombat stores, such as the Claude Code login.
+	NoKey bool
 }
 
 var Presets = []Preset{
@@ -97,6 +108,7 @@ var Presets = []Preset{
 	{Name: "gemini", Kind: "google", Base: "https://generativelanguage.googleapis.com", KeyEnv: "GEMINI_API_KEY"},
 	{Name: "opencode", Kind: "opencode", Base: "https://opencode.ai/inference", KeyEnv: "OPENCODE_API_KEY"},
 	{Name: "opencode-go", Kind: "opencode", Base: "https://opencode.ai/inference/go", KeyEnv: "OPENCODE_API_KEY"},
+	{Name: "claude-code", Kind: "claude-code", NoKey: true},
 	{Name: "ollama", Kind: "ollama", Base: "http://127.0.0.1:11434", Local: true},
 	{Name: "lmstudio", Kind: "openai", Base: "http://127.0.0.1:1234/v1", Local: true},
 	{Name: "llamacpp", Kind: "openai", Base: "http://127.0.0.1:9931/v1", Local: true},
@@ -111,6 +123,19 @@ func PresetByName(name string) (Preset, bool) {
 		}
 	}
 	return Preset{}, false
+}
+
+// NoKey reports whether a provider gets its credentials outside Wombat, such
+// as the Claude Code login. Local presets are keyless too, but callers that
+// already special-case them keep that behavior.
+func NoKey(name string, p *Provider) bool {
+	if p != nil && p.Kind == "claude-code" {
+		return true
+	}
+	if preset, ok := PresetByName(name); ok && preset.NoKey {
+		return true
+	}
+	return false
 }
 
 // DefaultCheckpointKeep is how many undo snapshots each session keeps. Set
@@ -333,6 +358,8 @@ func (c *Config) APIKey(name string, p *Provider) string {
 	switch p.Kind {
 	case "anthropic":
 		return os.Getenv("ANTHROPIC_API_KEY")
+	case "claude-code":
+		return ""
 	case "openai":
 		return os.Getenv("OPENAI_API_KEY")
 	case "google":

@@ -62,7 +62,11 @@ func cmdDoctor(_ []string) error {
 			src = ", models.dev"
 		}
 		fmt.Println("  model     " + bold(model) + dim(fmt.Sprintf(" (ctx %s%s)", humanTokens(caps.Context), src)))
-		fmt.Println("  api key   " + redactKey(cfg.APIKey(active, activeConf)))
+		if config.NoKey(active, activeConf) {
+			fmt.Println("  auth      " + green("Claude Code login") + dim(" — no API key"))
+		} else {
+			fmt.Println("  api key   " + redactKey(cfg.APIKey(active, activeConf)))
+		}
 	}
 
 	fmt.Println()

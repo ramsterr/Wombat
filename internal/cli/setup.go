@@ -175,6 +175,8 @@ func cmdSetup(_ []string) error {
 		extra := ""
 		if c.preset.Local {
 			extra = dim(fmt.Sprintf("detected, %d models", len(c.models)))
+		} else if c.preset.NoKey {
+			extra = dim("uses the Claude Code login")
 		} else if c.preset.KeyEnv != "" && os.Getenv(c.preset.KeyEnv) != "" {
 			extra = dim("$" + c.preset.KeyEnv + " found")
 		}
@@ -212,7 +214,7 @@ func cmdSetup(_ []string) error {
 			return fmt.Errorf("invalid choice")
 		}
 		name, kind, base = c.name, c.preset.Kind, c.preset.Base
-		if !c.preset.Local {
+		if !c.preset.Local && !c.preset.NoKey {
 			key = selectSetupKey(cfg, name, c.preset, in)
 		}
 	}

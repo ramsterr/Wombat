@@ -65,8 +65,13 @@ func newConfigure(opt Options, name string) configureModel {
 }
 
 func apiPlaceholder(name string) string {
-	if preset, ok := config.PresetByName(name); ok && preset.Local {
-		return "optional for local providers"
+	if preset, ok := config.PresetByName(name); ok {
+		if preset.NoKey {
+			return "not required — uses your Claude Code login"
+		}
+		if preset.Local {
+			return "optional for local providers"
+		}
 	}
 	return "paste your API key"
 }
@@ -87,6 +92,11 @@ func (m configureModel) isLocal() bool {
 	}
 	base := strings.ToLower(m.base.Value())
 	return strings.Contains(base, "localhost") || strings.Contains(base, "127.0.0.1")
+}
+
+func (m configureModel) noKey() bool {
+	preset, ok := config.PresetByName(m.name)
+	return ok && preset.NoKey
 }
 
 func (m configureModel) update(msg tea.Msg) (configureModel, tea.Cmd) {
@@ -134,7 +144,7 @@ func (m configureModel) save() (configureModel, tea.Cmd) {
 			baseURL = preset.Base
 		}
 	}
-	if apiKey == "" && !m.isLocal() {
+	if apiKey == "" && !m.isLocal() && !m.noKey() {
 		m.err = "an API key is required for " + m.name
 		return m, nil
 	}

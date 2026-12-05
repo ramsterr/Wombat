@@ -29,6 +29,15 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Added
 
+- **Claude Code as a provider.** `wombat setup` now offers `claude-code`, which
+  drives the installed `claude` CLI in headless `stream-json` mode through the
+  existing Claude Code login, so no API key is needed. Claude Code's built-in
+  tools are disabled and Wombat's tools are exposed to it over a token-guarded
+  loopback MCP endpoint, so shell, file, MCP, and checkpoints still run through
+  Wombat's permission gate. The provider accepts `command` (binary path, or
+  `WOMBAT_CLAUDE_BIN`) and `permission_mode` (`--permission-mode`) settings.
+  This depends on Anthropic's Claude Code runtime rather than the API, and
+  Anthropic has not publicly approved third-party use of subscription logins.
 - **Mid-run steering.** Typing while a run is active now queues the message
   for the agent (`enter`) instead of being ignored; it joins between steps,
   after the current tool batch has committed, so tool pairing never breaks.

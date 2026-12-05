@@ -51,9 +51,17 @@ type Request struct {
 	NumCtx      int
 	// Reasoning asks the provider to think less or more: off, low, medium,
 	// high, or "" for the provider default.
-	Reasoning   string
-	SessionID   string
-	OnReasoning func(string)
+	Reasoning string
+	SessionID string
+	// Cwd is the directory a CLI-backed provider should work in. HTTP
+	// providers ignore it.
+	Cwd string
+	// ToolExecutor runs one host tool for a provider that owns the model's
+	// tool loop. A provider that executes tools itself (claude-code) uses it
+	// to keep permissions, checkpoints, and MCP inside Wombat. HTTP providers
+	// ignore it.
+	ToolExecutor func(ctx context.Context, name string, args json.RawMessage) (string, error)
+	OnReasoning  func(string)
 	// OnReset clears any partial streamed output before a retry.
 	OnReset func()
 	// OnRetry reports a retry attempt and its backoff delay.
@@ -90,6 +98,8 @@ func New(name string, pc *config.Provider, apiKey string) (Provider, error) {
 		p = newGoogle(name, pc.BaseURL, apiKey)
 	case "opencode":
 		p = newOpenCode(name, pc.BaseURL, apiKey)
+	case "claude-code":
+		p = newClaudeCode(name, pc)
 	default:
 		return nil, fmt.Errorf("provider %q: unknown kind %q", name, pc.Kind)
 	}
