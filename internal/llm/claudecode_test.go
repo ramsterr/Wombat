@@ -209,8 +209,15 @@ func TestNewRoutesClaudeCode(t *testing.T) {
 
 func TestClaudeCodeHostToolsArgs(t *testing.T) {
 	argsPath := filepath.Join(t.TempDir(), "args")
+	cfgPath := filepath.Join(t.TempDir(), "mcp.json")
 	t.Setenv("FAKE_ARGS", argsPath)
+	t.Setenv("FAKE_MCP_CONFIG", cfgPath)
 	bin := fakeClaude(t, `printf '%s\n' "$@" > "$FAKE_ARGS"
+prev=
+for a in "$@"; do
+  if [ "$prev" = "--mcp-config" ]; then cp "$a" "$FAKE_MCP_CONFIG"; fi
+  prev="$a"
+done
 cat >/dev/null
 cat <<'EOF'
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"working"}}}
@@ -251,8 +258,19 @@ EOF
 		}
 		return "\x00missing"
 	}
-	if got := after("--mcp-config"); !strings.Contains(got, `"type":"http"`) || !strings.Contains(got, `"Authorization":"Bearer `) {
-		t.Fatalf("mcp config = %q", got)
+	mcpArg := after("--mcp-config")
+	if strings.Contains(mcpArg, `"type":"http"`) || strings.Contains(mcpArg, "Bearer ") {
+		t.Fatalf("the MCP token must not be in argv: %q", mcpArg)
+	}
+	cfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfg), `"type":"http"`) || !strings.Contains(string(cfg), `"Authorization":"Bearer `) {
+		t.Fatalf("mcp config = %s", cfg)
+	}
+	if _, err := os.Stat(mcpArg); !os.IsNotExist(err) {
+		t.Fatalf("temporary MCP config should be removed after the run: %v", err)
 	}
 	if got := after("--allowedTools"); got != "mcp__wombat__bash" {
 		t.Fatalf("allowed tools = %q", got)

@@ -142,10 +142,16 @@ func (c *claudeCode) chatWithHostTools(ctx context.Context, req Request, onDelta
 		// bypassing its layer does not expose another tool.
 		mode = "bypassPermissions"
 	}
+	cfgPath, err := writeHostToolConfig(server.configJSON())
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(cfgPath)
+
 	args := c.baseArgs(req)
 	allowed := strings.Join(hostToolNames(req.Tools), ",")
 	args = append(args,
-		"--mcp-config", server.configJSON(),
+		"--mcp-config", cfgPath,
 		"--strict-mcp-config",
 		"--tools", "",
 		"--permission-mode", mode,
@@ -158,6 +164,26 @@ func (c *claudeCode) chatWithHostTools(ctx context.Context, req Request, onDelta
 	}
 	args = c.appendSystem(args, req, hostToolsSystemNote)
 	return c.runCLI(ctx, req, args, true, onDelta)
+}
+
+// writeHostToolConfig puts the loopback token in a 0600 file instead of the
+// CLI's argv, where another local user could read it from the process list.
+func writeHostToolConfig(content string) (string, error) {
+	f, err := os.CreateTemp("", "wombat-mcp-*.json")
+	if err != nil {
+		return "", fmt.Errorf("claude-code: writing MCP config: %w", err)
+	}
+	path := f.Name()
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		os.Remove(path)
+		return "", fmt.Errorf("claude-code: writing MCP config: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return "", fmt.Errorf("claude-code: writing MCP config: %w", err)
+	}
+	return path, nil
 }
 
 func (c *claudeCode) runCLI(ctx context.Context, req Request, args []string, hostTools bool, onDelta func(string)) (*Result, error) {
