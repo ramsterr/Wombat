@@ -56,7 +56,7 @@ func TestPaletteArrowsInRealProgram(t *testing.T) {
 	if len(selected) == 0 {
 		t.Fatalf("no selected command in the rendered output:\n%s", rendered)
 	}
-	if !strings.Contains(selected[0], "/modes") {
+	if !strings.Contains(selected[0], "/mode") {
 		t.Errorf("the down arrow did not move the selection: %q", selected[0])
 	}
 }

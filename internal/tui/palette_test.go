@@ -21,7 +21,7 @@ func TestPaletteMatches(t *testing.T) {
 	if len(c.cmdList) == 0 {
 		t.Fatal("expected the palette to list the commands")
 	}
-	if c.cmdList[0].insert != "/mode" {
+	if c.cmdList[0].insert != "/power" {
 		t.Errorf("first command = %q", c.cmdList[0].insert)
 	}
 }

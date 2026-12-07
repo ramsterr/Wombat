@@ -33,6 +33,9 @@ type Meta struct {
 	// Agents lists the custom agents selected for this session, so resuming
 	// restores the same team.
 	Agents []string `json:"agents,omitempty"`
+	// Power is the TUI agent profile for this session: "max" or "zen".
+	// Empty means max for an older session.
+	Power string `json:"power,omitempty"`
 	// Todos is the task plan, persisted so a resumed session keeps its
 	// progress and the preview gate still sees incomplete work.
 	Todos []todo.Item `json:"todos,omitempty"`

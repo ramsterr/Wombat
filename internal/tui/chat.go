@@ -193,6 +193,9 @@ type chat struct {
 
 	mode mode.Mode
 
+	// power is the session agent profile: max (current default) or zen (solo).
+	power string
+
 	// showThinking controls whether the model's thinking is displayed.
 	showThinking bool
 	// missingKey names the provider whose API key is absent. It is shown in
@@ -334,6 +337,7 @@ func newChat(opt Options) (*chat, error) {
 		always: map[string]bool{},
 		follow: true,
 	}
+	c.power = "max"
 	applyTheme(c.cfg.Theme)
 	c.provName = c.cfg.Provider
 	c.modelName = c.cfg.ActiveModel()
@@ -356,6 +360,9 @@ func newChat(opt Options) (*chat, error) {
 			c.modelName = c.sess.Meta.Model
 		}
 		c.agentSel = normalizeAgentSelection(c.sess.Meta.Agents)
+		if p := normalizePower(c.sess.Meta.Power); p != "" {
+			c.power = p
+		}
 	}
 
 	ta := textarea.New()
@@ -594,8 +601,11 @@ func (c *chat) rebuild(reset bool) error {
 		env.Checkpoint = cp
 	}
 	c.closeAgent()
+	zen := c.powerLabel() == powerZen
 	allTools := availableTools()
-	if len(c.cfg.MCPServers) > 0 {
+	if zen {
+		allTools = tools.FilterTools(allTools, []tools.Capability{tools.CapSolo}, false, false)
+	} else if len(c.cfg.MCPServers) > 0 {
 		manager := mcp.Connect(context.Background(), c.cfg.MCPServers, cwd, c.opt.Version)
 		env.SetMCPManager(manager)
 		allTools = append(allTools, tools.MCPTools(manager)...)
@@ -603,7 +613,7 @@ func (c *chat) rebuild(reset bool) error {
 	c.agentDefs = agents.Load(c.cfg, config.Home(), cwd)
 	var team []*agents.Member
 	var agentProblems []agents.Problem
-	if c.cfg.Orchestrator && len(c.agentSel) > 0 {
+	if !zen && c.cfg.Orchestrator && len(c.agentSel) > 0 {
 		team, agentProblems = agents.Prepare(agents.PrepareOptions{
 			Cfg:           c.cfg,
 			Cwd:           cwd,
@@ -642,6 +652,8 @@ func (c *chat) rebuild(reset bool) error {
 		MaxTokens:            tokens.OpenCodeOutputLimitFor(c.provName, c.modelName),
 		Reasoning:            c.cfg.Reasoning,
 		ModeNote:             c.mode.Note(),
+		TrimReasoning:        c.cfg.TrimReasoning || zen,
+		Solo:                 zen,
 	}
 	if tr, err := trace.Open(strings.TrimSuffix(c.sess.Path(), ".jsonl") + ".events.jsonl"); err == nil {
 		c.ag.Trace = tr
@@ -651,7 +663,7 @@ func (c *chat) rebuild(reset bool) error {
 			}
 		}
 	}
-	if c.cfg.Orchestrator {
+	if !zen && c.cfg.Orchestrator {
 		if _, err := orchestrator.Attach(c.ag, orchestrator.Config{
 			MaxParallelScouts:     c.cfg.MaxParallelScouts,
 			MaxParallelAgents:     c.cfg.MaxParallelAgents,
@@ -681,6 +693,7 @@ func (c *chat) rebuild(reset bool) error {
 	c.history = c.ag.HistoryTokens()
 	c.sess.Meta.Provider = c.provName
 	c.sess.Meta.Model = c.modelName
+	c.sess.Meta.Power = c.powerLabel()
 	_ = c.sess.Flush()
 	return nil
 }
@@ -708,6 +721,10 @@ func (c *chat) openSession(id string) error {
 		c.modelName = s.Meta.Model
 	}
 	c.agentSel = normalizeAgentSelection(s.Meta.Agents)
+	c.power = powerMax
+	if p := normalizePower(s.Meta.Power); p != "" {
+		c.power = p
+	}
 	c.agentDraft = nil
 	buildErr := c.rebuild(false)
 	c.loadHistory()
@@ -1803,6 +1820,7 @@ func (c *chat) command(line string) tea.Cmd {
 		c.entries = nil
 		c.showBanner = true
 		c.pending = nil
+		c.power = powerMax
 		c.previewURL = ""
 		c.previews = nil
 		c.previewSel = 0
@@ -1892,6 +1910,31 @@ func (c *chat) command(line string) tea.Cmd {
 			return nil
 		}
 		c.note(msg, false)
+	case "/power":
+		val := normalizePower(arg)
+		if strings.TrimSpace(arg) == "" {
+			c.note("power: "+c.powerLabel()+" — "+powerDescription(c.powerLabel()), false)
+			return nil
+		}
+		if val == "" {
+			c.note("usage: /power max|zen", true)
+			return nil
+		}
+		if busy() {
+			return nil
+		}
+		if val == c.powerLabel() {
+			c.note("power: "+val+" — "+powerDescription(val), false)
+			return nil
+		}
+		before := c.powerLabel()
+		c.power = val
+		if err := c.rebuild(false); err != nil {
+			c.power = before
+			c.note("could not switch power: "+err.Error(), true)
+			return nil
+		}
+		c.note("power: "+val+" — "+powerDescription(val), false)
 	case "/agents", "/agent", "/team":
 		if busy() {
 			return nil
@@ -2431,6 +2474,37 @@ func (c *chat) modeLabel() string {
 		return "create"
 	}
 	return c.mode.Label()
+}
+
+const (
+	powerMax = "max"
+	powerZen = "zen"
+)
+
+// normalizePower maps aliases and older spellings onto the two session
+// profiles. Empty means the caller should keep its default.
+func normalizePower(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "zen", "solo", "minimal":
+		return powerZen
+	case "max", "maximal", "full":
+		return powerMax
+	}
+	return ""
+}
+
+func (c *chat) powerLabel() string {
+	if normalizePower(c.power) == powerZen {
+		return powerZen
+	}
+	return powerMax
+}
+
+func powerDescription(p string) string {
+	if normalizePower(p) == powerZen {
+		return "four tools, one pass, no plan or subagents"
+	}
+	return "the default Wombat agent: full tools and your current config"
 }
 
 var previewURLPattern = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::[0-9]+)?(?:[/?#][^\s"'<>)]*)?(?:$|[^\w.-])`)

@@ -141,6 +141,7 @@ Common slash commands:
 
 ```text
 /help          every command
+/power         max or zen: switch the agent profile
 /reference     keep files and links for this project
 /sources       browse the sites and files the session used
 /preview [n]   open a preview; /previews lists them all
@@ -158,6 +159,13 @@ Common slash commands:
 /cost          token and cache usage
 /exit          quit
 ```
+
+`/power max` is the default Wombat agent: the full tool set and your current
+config. `/power zen` is the lean four-tool loop (`read`, `bash`, `edit`,
+`write`) with a short prompt, no plan or todos, no subagents, and no visual
+hand-off. The choice is per session and survives resume. Switching mid-chat
+rebuilds the agent immediately; `/power` is blocked while a run is streaming.
+The footer shows `MAX` or `ZEN`.
 
 Themes ship with the app: `wombat`, `tokyo`, `catppuccin`, `gruvbox`, `nord`,
 `rosepine`, `dracula`, `everforest`, `kanagawa`, `solarized`, `monokai`,

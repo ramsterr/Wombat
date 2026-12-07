@@ -39,6 +39,10 @@ func (c Command) Usage() string {
 
 // List is every command, in the order they are shown.
 var List = []Command{
+	{Name: "/power", Group: "Session", Args: "[max|zen]", Summary: "choose the agent's power mode", Options: []Option{
+		{Value: "max", Summary: "the default Wombat agent: full tools and your current config"},
+		{Value: "zen", Summary: "four tools, one pass, no plan or subagents — fastest"},
+	}},
 	{Name: "/mode", Group: "Session", Args: "[chat|create]", Summary: "switch the working mode", Options: []Option{
 		{Value: "chat", Summary: "look and explain, change nothing"},
 		{Value: "create", Summary: "read, write, edit, and run any command"},

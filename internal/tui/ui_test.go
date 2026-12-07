@@ -178,11 +178,11 @@ func TestPaletteGroupsCommands(t *testing.T) {
 	if len(c.cmdList) < 2 {
 		t.Fatal("not enough commands")
 	}
-	if c.cmdList[0].insert != "/mode" || c.cmdList[1].insert != "/modes" {
+	if c.cmdList[0].insert != "/power" || c.cmdList[1].insert != "/mode" {
 		t.Fatalf("the first two commands are %q and %q", c.cmdList[0].insert, c.cmdList[1].insert)
 	}
 	view := c.paletteView()
-	for _, want := range []string{"SESSION", "MODELS", "↳ chat · create", "more below"} {
+	for _, want := range []string{"SESSION", "↳ max · zen", "more below"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("palette is missing %q:\n%s", want, view)
 		}

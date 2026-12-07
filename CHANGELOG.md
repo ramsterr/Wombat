@@ -17,6 +17,12 @@ All notable changes to Wombat are recorded here. The format follows
   disjoint exact replacements matched against the original file. Several
   changes cost one model call instead of several. Single
   `old_string`/`new_string` edits keep the existing fuzzy matching.
+- **TUI power modes.** `/power max|zen` is the first slash-palette entry.
+  `max` is the current Wombat default: full tools and your existing config.
+  `zen` is the solo loop: four tools, short prompt, no plan/todos, no
+  subagents, no visual hand-off, and reasoning trimming. The choice is stored
+  per session, survives resume, and shows as `MAX` or `ZEN` in the footer.
+  Switching rebuilds the agent and is blocked during a streaming run.
 
 ### Changed
 
