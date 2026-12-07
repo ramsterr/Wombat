@@ -47,8 +47,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Theme != "monokai" {
 		t.Fatalf("default theme = %q, want monokai", cfg.Theme)
 	}
-	if cfg.Version != 5 {
-		t.Fatalf("config version = %d, want 5", cfg.Version)
+	if cfg.ToolProfile != "minimal" {
+		t.Fatalf("tool profile = %q, want minimal", cfg.ToolProfile)
+	}
+	if cfg.Version != 6 {
+		t.Fatalf("config version = %d, want 6", cfg.Version)
 	}
 }
 
@@ -87,8 +90,11 @@ func TestOldConfigTurnsOffMouse(t *testing.T) {
 	if cfg.Theme != "monokai" {
 		t.Errorf("migrated theme = %q, want monokai", cfg.Theme)
 	}
-	if cfg.Version != 5 {
-		t.Errorf("migrated version = %d, want 5", cfg.Version)
+	if cfg.Version != 6 {
+		t.Errorf("migrated version = %d, want 6", cfg.Version)
+	}
+	if cfg.ToolProfile != "minimal" {
+		t.Errorf("migrated tool profile = %q, want minimal", cfg.ToolProfile)
 	}
 }
 
@@ -271,11 +277,20 @@ func TestCompactionAndBudgetDefaults(t *testing.T) {
 	if cfg.CompactSummaryTokens != 8192 {
 		t.Fatalf("summary tokens = %d", cfg.CompactSummaryTokens)
 	}
+	if cfg.CompactAt != DefaultCompactAt {
+		t.Fatalf("compact_at = %d", cfg.CompactAt)
+	}
 	if cfg.CompactPolicy != "fixed" {
 		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
 	}
 	if cfg.MaxAttempts != 3 {
 		t.Fatalf("max attempts = %d", cfg.MaxAttempts)
+	}
+	if cfg.MaxVerifyCalls != 2 {
+		t.Fatalf("max verify calls = %d", cfg.MaxVerifyCalls)
+	}
+	if cfg.MaxInspectCalls != 8 {
+		t.Fatalf("max inspect calls = %d", cfg.MaxInspectCalls)
 	}
 }
 

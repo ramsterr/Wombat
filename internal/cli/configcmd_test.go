@@ -57,6 +57,8 @@ func TestConfigCompactionAndBudgetKeys(t *testing.T) {
 		{"set", "max_steps", "20"},
 		{"set", "token_budget", "500000"},
 		{"set", "max_attempts", "2"},
+		{"set", "max_verify_calls", "1"},
+		{"set", "max_inspect_calls", "4"},
 		{"set", "max_tool_calls.bash", "5"},
 	} {
 		if err := cmdConfig(args); err != nil {
@@ -78,6 +80,12 @@ func TestConfigCompactionAndBudgetKeys(t *testing.T) {
 	}
 	if cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
 		t.Fatalf("budgets = %+v", cfg)
+	}
+	if cfg.MaxVerifyCalls != 1 {
+		t.Fatalf("max verify calls = %d", cfg.MaxVerifyCalls)
+	}
+	if cfg.MaxInspectCalls != 4 {
+		t.Fatalf("max inspect calls = %d", cfg.MaxInspectCalls)
 	}
 	if cfg.MaxToolCalls["bash"] != 5 {
 		t.Fatalf("max_tool_calls = %+v", cfg.MaxToolCalls)

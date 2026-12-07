@@ -8,8 +8,20 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Changed
 
+- **Lean minimal is the default tool profile.** The default now includes
+  apply_patch and background job output/kill but not verification, web, LSP,
+  image search, or orchestration tools. Optional capabilities load through
+  `tool_search` + `request_capability`; orchestration remains an explicit
+  profile/config choice.
+- **Verification pass guard.** `max_verify_calls` (default 2) bounds
+  `verify`/`run_checks` after the last real change. Once a check passes,
+  further checks are refused until the workspace changes; a no-project-checks
+  result also stops the loop.
+- **Artifact inspection guard.** `max_inspect_calls` (default 8) bounds
+  read-only bash/read inspections after a PDF/image/video artifact is produced.
+  A real mutation resets the count, so fixing a failed check still works.
 - **Cost-aware, frontier-oriented compaction.** `compact_at` sets a token
-  ceiling independent of the model window, `compact_auto` can disable the
+  ceiling independent of the model window (default 150k), `compact_auto` can disable the
   automatic pass, and `compact_summary_tokens` raises the handoff beyond the
   old 2k cap. The summarizer now sees a much less clipped transcript, keeps a
   durable file trail across the summary, can precompute a background summary,
@@ -39,6 +51,10 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Added
 
+- **PDF/LaTeX artifact detection.** `pdflatex`, `xelatex`, `lualatex`,
+  `latexmk`, `tectonic`, `typst compile`, `weasyprint`, `wkhtmltopdf`,
+  `ps2pdf`, `groff`, and `pandoc -o` are treated as workspace mutations, and
+  the expected `.pdf` output is used for the per-artifact attempt budget.
 - **General run and artifact budgets.** `max_steps` and `token_budget` cap the
   lead run; `max_attempts` refuses a fourth generation of the same media
   artifact and tells the model to settle; `max_tool_calls.<tool>` caps a

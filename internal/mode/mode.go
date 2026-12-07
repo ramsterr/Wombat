@@ -59,7 +59,8 @@ func (m Mode) Note() string {
 			"the user to switch to create mode."
 	case Create:
 		return "Mode: create. You may change files and run any command the user approves. " +
-			"For repeated operations (media generation, batch transforms), write one script and run it once instead of one tool call per item."
+			"For repeated operations (media generation, batch transforms), write one script and run it once instead of one tool call per item. " +
+			"Verify once after a change; if it passes, stop."
 	}
 	return ""
 }

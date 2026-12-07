@@ -24,7 +24,36 @@ func MayMutate(command string) bool {
 	if networkWritesFile(cmd) {
 		return true
 	}
+	if documentWritesFile(cmd) {
+		return true
+	}
 	return mutatingCommand.MatchString(cmd)
+}
+
+// documentWritesFile recognizes document generators that write an output
+// file but are not shell redirections or general-purpose downloaders.
+func documentWritesFile(cmd string) bool {
+	for _, safe := range []string{"--version", "--help", "-version", "-help"} {
+		if strings.Contains(cmd, safe) {
+			return false
+		}
+	}
+	for _, name := range []string{
+		"pdflatex", "xelatex", "lualatex", "latexmk", "tectonic",
+		"wkhtmltopdf", "weasyprint", "ps2pdf", "groff",
+	} {
+		if hasCommand(cmd, name) {
+			return true
+		}
+	}
+	if hasCommand(cmd, "typst") && strings.Contains(cmd, "compile") {
+		return true
+	}
+	if hasCommand(cmd, "pandoc") &&
+		regexp.MustCompile(`(^|\s)(-o|--output)(\s|=)`).MatchString(cmd) {
+		return true
+	}
+	return false
 }
 
 // networkWritesFile recognizes downloaders that write to disk by default or

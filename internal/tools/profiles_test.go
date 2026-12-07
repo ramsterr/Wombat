@@ -35,6 +35,17 @@ func TestResolveCapabilitiesAuto(t *testing.T) {
 	}
 }
 
+func TestVerifyCapabilityNeedsCodeIntent(t *testing.T) {
+	media := ResolveCapabilities("auto", "verify the reel duration and captions", nil, false)
+	if HasCapability(media, CapVerify) {
+		t.Fatalf("a media verification prompt should not load verify: %v", media)
+	}
+	code := ResolveCapabilities("auto", "run the tests and typecheck", nil, false)
+	if !HasCapability(code, CapVerify) {
+		t.Fatalf("a test prompt should load verify: %v", code)
+	}
+}
+
 func TestRegistryDedup(t *testing.T) {
 	all := names(Registry())
 	if len(all) != 19 {
@@ -50,8 +61,8 @@ func TestRegistryDedup(t *testing.T) {
 		}
 	}
 	coding := names(FilterTools(Registry(), []Capability{CapCore, CapEdit}, false, false))
-	if len(coding) != 10 {
-		t.Fatalf("coding profile has %d tools, want 10: %v", len(coding), coding)
+	if len(coding) != 12 {
+		t.Fatalf("coding profile has %d tools, want 12: %v", len(coding), coding)
 	}
 }
 
@@ -59,7 +70,7 @@ func TestFilterTools(t *testing.T) {
 	all := RegistryWithQuestion()
 	coding := FilterTools(all, []Capability{CapCore, CapEdit}, false, true)
 	got := names(coding)
-	for _, want := range []string{"read", "write", "edit", "bash", "glob", "grep", "apply_patch", "todowrite", "tool_search", "request_capability"} {
+	for _, want := range []string{"read", "write", "edit", "bash", "glob", "grep", "apply_patch", "job_output", "job_kill", "todowrite", "tool_search", "request_capability"} {
 		if !got[want] {
 			t.Errorf("coding profile missing %q", want)
 		}
@@ -76,6 +87,12 @@ func TestFilterTools(t *testing.T) {
 	web := names(FilterTools(all, []Capability{CapCore, CapWeb}, false, false))
 	if !web["browser"] || !web["websearch"] || !web["webfetch"] {
 		t.Errorf("web capability missing tools: %v", web)
+	}
+	minimal := names(FilterTools(all, []Capability{CapCore}, false, false))
+	for _, want := range []string{"apply_patch", "job_output", "job_kill"} {
+		if !minimal[want] {
+			t.Errorf("lean minimal profile missing %q", want)
+		}
 	}
 }
 

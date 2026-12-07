@@ -13,6 +13,8 @@ func TestMayMutateIgnoresHarmlessRedirects(t *testing.T) {
 		"curl https://example.com",
 		"yt-dlp --flat-playlist --print \"%(id)s\" \"ytsearch5:test\"",
 		"ffmpeg -version",
+		"pdflatex --version",
+		"typst --version",
 	}
 	for _, cmd := range harmless {
 		if MayMutate(cmd) {
@@ -31,6 +33,10 @@ func TestMayMutateIgnoresHarmlessRedirects(t *testing.T) {
 		"wget -O out.png https://example.com/a.png",
 		"yt-dlp https://example.com/video",
 		"ffmpeg -i in.mp4 out.mp4",
+		"pdflatex report.tex",
+		"typst compile report.typ",
+		"weasyprint in.html out.pdf",
+		"pandoc -o out.pdf in.md",
 		"python3 -c \"open('x','w').write('a')\"",
 	}
 	for _, cmd := range mutating {

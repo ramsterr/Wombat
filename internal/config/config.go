@@ -40,6 +40,7 @@ const (
 	DefaultWriterMaxSteps        = 40
 	DefaultWriterTokenBudget     = 0
 	DefaultTurnWriterTokenBudget = 0
+	DefaultCompactAt             = 150000
 )
 
 type Config struct {
@@ -83,6 +84,8 @@ type Config struct {
 	MaxSteps              int                   `json:"max_steps,omitempty"`
 	TokenBudget           int                   `json:"token_budget,omitempty"`
 	MaxAttempts           int                   `json:"max_attempts,omitempty"`
+	MaxVerifyCalls        int                   `json:"max_verify_calls,omitempty"`
+	MaxInspectCalls       int                   `json:"max_inspect_calls,omitempty"`
 	MaxToolCalls          map[string]int        `json:"max_tool_calls,omitempty"`
 	ShowThinking          bool                  `json:"show_thinking"`
 	TrimReasoning         bool                  `json:"trim_reasoning,omitempty"`
@@ -188,7 +191,7 @@ func Path() string {
 func Defaults() *Config {
 	compactAuto := true
 	c := &Config{
-		Version:   5,
+		Version:   6,
 		Provider:  "openai",
 		Model:     "",
 		Providers: map[string]*Provider{},
@@ -209,13 +212,16 @@ func Defaults() *Config {
 		MaxParallelAgents:    DefaultMaxParallelAgents,
 		MaxParallelWriters:   DefaultMaxParallelWriters,
 		Mode:                 "create",
+		CompactAt:            DefaultCompactAt,
 		CompactAuto:          &compactAuto,
 		CompactPolicy:        "fixed",
 		CompactSummaryTokens: 8192,
 		MaxAttempts:          3,
+		MaxVerifyCalls:       2,
+		MaxInspectCalls:      8,
 		MaxToolCalls:         map[string]int{},
 		ShowThinking:         true,
-		ToolProfile:          "auto",
+		ToolProfile:          "minimal",
 		ResearchMode:         "auto",
 		Capabilities: map[string]string{
 			"web":      "auto",
@@ -281,8 +287,16 @@ func Load() (*Config, error) {
 		}
 		c.Version = 5
 	}
+	// Version 6 makes the lean minimal profile the default. Keep an explicit
+	// non-auto choice, but move the old auto default to minimal.
+	if c.Version < 6 {
+		if strings.TrimSpace(c.ToolProfile) == "" || strings.EqualFold(c.ToolProfile, "auto") {
+			c.ToolProfile = "minimal"
+		}
+		c.Version = 6
+	}
 	if c.ToolProfile == "" {
-		c.ToolProfile = "auto"
+		c.ToolProfile = "minimal"
 	}
 	if c.ResearchMode == "" {
 		c.ResearchMode = "auto"

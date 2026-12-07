@@ -633,6 +633,8 @@ func (c *chat) rebuild(reset bool) error {
 		MaxSteps:             c.cfg.MaxSteps,
 		TokenBudget:          c.cfg.TokenBudget,
 		MaxAttempts:          c.cfg.MaxAttempts,
+		MaxVerifyCalls:       c.cfg.MaxVerifyCalls,
+		MaxInspectCalls:      c.cfg.MaxInspectCalls,
 		MaxToolCalls:         c.cfg.MaxToolCalls,
 		ContextWindow:        tokens.WindowFor(c.provName, c.modelName),
 		NumCtx:               pc.NumCtx,

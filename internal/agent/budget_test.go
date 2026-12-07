@@ -379,6 +379,9 @@ func TestArtifactTarget(t *testing.T) {
 		{"write media", llm.ToolCall{Name: "write", Arguments: `{"path":"clip.mp4"}`}, "clip.mp4"},
 		{"write code", llm.ToolCall{Name: "write", Arguments: `{"path":"main.go"}`}, ""},
 		{"output key", llm.ToolCall{Name: "generate", Arguments: `{"output":"voice.wav"}`}, "voice.wav"},
+		{"pdflatex", llm.ToolCall{Name: "bash", Arguments: `{"command":"pdflatex report.tex"}`}, "report.pdf"},
+		{"typst", llm.ToolCall{Name: "bash", Arguments: `{"command":"typst compile report.typ"}`}, "report.pdf"},
+		{"weasyprint", llm.ToolCall{Name: "bash", Arguments: `{"command":"weasyprint in.html out.pdf"}`}, "out.pdf"},
 	}
 	for _, c := range cases {
 		if got := artifactTarget(c.tc); got != c.want {

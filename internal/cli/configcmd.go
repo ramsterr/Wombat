@@ -21,7 +21,7 @@ func cmdConfig(args []string) error {
 		return fmt.Errorf("usage: wombat config [set <key> <value>]")
 	}
 	if len(args) < 3 {
-		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, compact_at, compact_auto, compact_policy, compact_summary_tokens, compact_background, compact_native, max_steps, token_budget, max_attempts, max_tool_calls.<tool>, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>, providers.<name>.disabled")
+		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, compact_at, compact_auto, compact_policy, compact_summary_tokens, compact_background, compact_native, max_steps, token_budget, max_attempts, max_verify_calls, max_inspect_calls, max_tool_calls.<tool>, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>, providers.<name>.disabled")
 	}
 	key, val := args[1], strings.Join(args[2:], " ")
 	switch {
@@ -128,7 +128,7 @@ func cmdConfig(args []string) error {
 		default:
 			return fmt.Errorf("reasoning must be off, low, medium, or high")
 		}
-	case key == "compact_at", key == "compact_summary_tokens", key == "max_steps", key == "token_budget", key == "max_attempts":
+	case key == "compact_at", key == "compact_summary_tokens", key == "max_steps", key == "token_budget", key == "max_attempts", key == "max_verify_calls", key == "max_inspect_calls":
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 0 {
 			return fmt.Errorf("%s must be zero or a positive integer", key)
@@ -147,6 +147,10 @@ func cmdConfig(args []string) error {
 			cfg.TokenBudget = n
 		case "max_attempts":
 			cfg.MaxAttempts = n
+		case "max_verify_calls":
+			cfg.MaxVerifyCalls = n
+		case "max_inspect_calls":
+			cfg.MaxInspectCalls = n
 		}
 	case key == "compact_auto", key == "compact_background", key == "compact_native":
 		v, err := parseBool(key, val)

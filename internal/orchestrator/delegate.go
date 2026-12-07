@@ -543,6 +543,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, a delegateArgs, step *Step
 		CompactBackground:    o.lead.CompactBackground,
 		CompactNative:        o.lead.CompactNative,
 		MaxAttempts:          o.lead.MaxAttempts,
+		MaxVerifyCalls:       o.lead.MaxVerifyCalls,
+		MaxInspectCalls:      o.lead.MaxInspectCalls,
 		MaxToolCalls:         o.lead.MaxToolCalls,
 		ContextWindow:        o.lead.ContextWindow,
 		NumCtx:               o.lead.NumCtx,

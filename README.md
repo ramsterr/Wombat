@@ -540,9 +540,9 @@ wombat config set compact_background true    # precompute at ~80% of compact_at
 # Set it only to route summaries elsewhere: wombat config set compact_model <model>
 ```
 
-`compact_at 0` keeps the model-window trigger. `compact_native true` asks a
-provider that implements native compaction (none do yet) to compact instead of
-the local summarizer. `/compact <focus>` passes guidance such as
+`compact_at` defaults to 150000; set it to `0` to use the model-window trigger.
+`compact_native true` asks a provider that implements native compaction (none
+do yet) to compact instead of the local summarizer. `/compact <focus>` passes guidance such as
 `/compact focus on the audio pace`.
 
 `compact_policy fixed` is the default. `adaptive` moves `compact_at` inside a
@@ -556,6 +556,8 @@ The lead also has general run budgets:
 wombat config set max_steps 40               # 0 = unlimited
 wombat config set token_budget 500000        # cumulative in+out tokens
 wombat config set max_attempts 3             # per generated media artifact
+wombat config set max_verify_calls 2         # checks after the last real change
+wombat config set max_inspect_calls 8        # read-only checks of an artifact
 wombat config set max_tool_calls.bash 40     # per tool name
 ```
 
@@ -568,13 +570,34 @@ For repeated generation, prefer one script and one run over one tool call per
 asset. Wombat's create-mode note now says this; it is the largest call-count
 saving for long creative pipelines.
 
+### Tool profiles
+
+The default is `minimal`: read, write, edit, apply_patch, bash, glob, grep,
+job output/kill, todowrite, tool search, and capability loading. It does not
+load verification, browser/web, LSP, image search, or orchestration tools.
+
+When the model needs an optional tool, it calls `tool_search` and then
+`request_capability`; the loaded tool is available on the next turn. Loadable
+capabilities are `web`, `semantic`, `verify`, and `media`. Orchestration is not
+loadable: use `tool_profile auto` or `tool_profile orchestrator`, or turn
+`orchestrator` on explicitly.
+
+The verification guard allows `max_verify_calls` checks after the last real
+change. Once a check passes, further checks are refused until a write, edit,
+apply-patch, or mutating bash command changes the workspace. A check that
+reports no project checks also stops the loop.
+
+`max_inspect_calls` is the broader artifact guard: after a PDF/image/video
+artifact is produced, read-only bash/read inspections are capped. A real
+mutation resets the count, so fixing the artifact is still allowed.
+
 ### Common settings
 
 ```sh
 wombat config set provider openai
 wombat config set model gpt-5
 wombat config set mode create
-wombat config set tool_profile auto
+wombat config set tool_profile minimal
 wombat config set research_mode auto
 wombat config set capabilities.semantic off
 wombat config set fallback_models gpt-5-mini

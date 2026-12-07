@@ -201,6 +201,8 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 		MaxSteps:             cfg.MaxSteps,
 		TokenBudget:          cfg.TokenBudget,
 		MaxAttempts:          cfg.MaxAttempts,
+		MaxVerifyCalls:       cfg.MaxVerifyCalls,
+		MaxInspectCalls:      cfg.MaxInspectCalls,
 		MaxToolCalls:         cfg.MaxToolCalls,
 		ContextWindow:        tokens.WindowFor(providerName, model),
 		NumCtx:               pc.NumCtx,
