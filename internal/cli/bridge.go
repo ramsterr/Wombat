@@ -529,7 +529,9 @@ func (b *bridge) ensureAgent() error {
 		}
 		b.history = ag.HistoryTokens()
 		b.mu.Unlock()
-		_ = b.sess.Flush()
+		if err := b.sess.Flush(); err != nil {
+			b.note("could not save power: "+err.Error(), true)
+		}
 		b.emitState()
 		return nil
 	}
@@ -2001,7 +2003,14 @@ func (b *bridge) setPower(arg string) {
 	b.power = val
 	b.mu.Unlock()
 	if b.sess == nil {
-		_ = b.ensureSession()
+		if err := b.ensureSession(); err != nil {
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			b.note("could not save power: "+err.Error(), true)
+			b.emitState()
+			return
+		}
 	}
 	if b.sess != nil {
 		b.sess.Meta.Power = val

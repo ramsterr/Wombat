@@ -177,3 +177,20 @@ func TestBridgePowerRollsBackWhenFlushFails(t *testing.T) {
 		t.Fatalf("session power = %q, want max", sess.Meta.Power)
 	}
 }
+
+func TestBridgePowerRollsBackWhenSessionCreateFails(t *testing.T) {
+	b, _ := bridgePowerTest(t)
+	b.sess = nil
+	badHome := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(badHome, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WOMBAT_HOME", badHome)
+	b.setPower("zen")
+	if got := b.currentPower(); got != bridgePowerMax {
+		t.Fatalf("power = %q, want max after failed session create", got)
+	}
+	if b.sess != nil {
+		t.Fatal("session should still be nil")
+	}
+}
