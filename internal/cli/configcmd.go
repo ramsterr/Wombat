@@ -21,7 +21,7 @@ func cmdConfig(args []string) error {
 		return fmt.Errorf("usage: wombat config [set <key> <value>]")
 	}
 	if len(args) < 3 {
-		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, compact_at, compact_auto, compact_summary_tokens, compact_background, compact_native, max_steps, token_budget, max_attempts, max_tool_calls.<tool>, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>, providers.<name>.disabled")
+		return fmt.Errorf("usage: wombat config set <key> <value>\nkeys: provider, model, image_provider, image_model, embedding_provider, embedding_model, review_writers, review_model, check_policy, review_policy, worker_full_access, mode, tool_profile, research_mode, capabilities.<web|semantic|verify|media|mcp>, parallel_agents, scout_model, fallback_models, reasoning, compact_at, compact_auto, compact_policy, compact_summary_tokens, compact_background, compact_native, max_steps, token_budget, max_attempts, max_tool_calls.<tool>, show_thinking, orchestrator, checkpoints, checkpoint_keep, require_verification, writers, keep_worktrees, max_parallel_scouts, max_parallel_agents, max_parallel_writers, worker_max_steps, worker_token_budget, turn_worker_token_budget, writer_max_steps, writer_token_budget, turn_writer_token_budget, permissions.<bash|write|edit|outside|network|dangerous|sensitive-read|mcp|mcp:server>, providers.<name>.disabled")
 	}
 	key, val := args[1], strings.Join(args[2:], " ")
 	switch {
@@ -160,6 +160,13 @@ func cmdConfig(args []string) error {
 			cfg.CompactBackground = v
 		case "compact_native":
 			cfg.CompactNative = v
+		}
+	case key == "compact_policy":
+		switch strings.ToLower(strings.TrimSpace(val)) {
+		case "fixed", "adaptive":
+			cfg.CompactPolicy = strings.ToLower(strings.TrimSpace(val))
+		default:
+			return fmt.Errorf("compact_policy must be fixed or adaptive")
 		}
 	case strings.HasPrefix(key, "max_tool_calls."):
 		name := strings.TrimPrefix(key, "max_tool_calls.")

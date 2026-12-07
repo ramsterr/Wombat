@@ -16,6 +16,7 @@ import (
 type summaryProvider struct {
 	calls   int
 	prompts []string
+	models  []string
 }
 
 func (p *summaryProvider) Name() string { return "summary" }
@@ -26,6 +27,7 @@ func (p *summaryProvider) ListModels(context.Context) ([]string, error) {
 
 func (p *summaryProvider) Chat(_ context.Context, req llm.Request, _ func(string)) (*llm.Result, error) {
 	p.calls++
+	p.models = append(p.models, req.Model)
 	if len(req.Messages) > 0 {
 		p.prompts = append(p.prompts, req.Messages[0].Content)
 	}
@@ -80,6 +82,34 @@ func TestCompactAtOneMillionWindow(t *testing.T) {
 	}
 }
 
+func TestAdaptiveCompactionPolicy(t *testing.T) {
+	highCache := &Agent{ContextWindow: 1_000_000, CompactAt: 150_000, CompactPolicy: "adaptive"}
+	highCache.recordUsage(llm.Usage{In: 100000, Cached: 90000, Out: 1000})
+	highCache.lastMeasuredInput, highCache.prevMeasuredInput = 100000, 90000
+	if got := highCache.compactionTrigger(); got <= 150_000 {
+		t.Fatalf("high cache should compact later than the base: %d", got)
+	}
+
+	lowCache := &Agent{ContextWindow: 1_000_000, CompactAt: 150_000, CompactPolicy: "adaptive"}
+	lowCache.recordUsage(llm.Usage{In: 100000, Cached: 10000, Out: 1000})
+	lowCache.lastMeasuredInput, lowCache.prevMeasuredInput = 100000, 90000
+	if got := lowCache.compactionTrigger(); got >= 150_000 {
+		t.Fatalf("uncached input should compact earlier than the base: %d", got)
+	}
+
+	budgeted := &Agent{ContextWindow: 1_000_000, CompactAt: 150_000, CompactPolicy: "adaptive", TokenBudget: 200000}
+	budgeted.recordUsage(llm.Usage{In: 150000, Cached: 10000, Out: 1000})
+	budgeted.lastMeasuredInput, budgeted.prevMeasuredInput = 100000, 90000
+	if got := budgeted.compactionTrigger(); got >= lowCache.compactionTrigger() {
+		t.Fatalf("a half-used token budget should compact earlier: %d", got)
+	}
+
+	fixed := &Agent{ContextWindow: 1_000_000, CompactAt: 150_000, CompactPolicy: "fixed"}
+	if got := fixed.compactionTrigger(); got != 150_000 {
+		t.Fatalf("fixed policy = %d", got)
+	}
+}
+
 func TestCompactAutoOff(t *testing.T) {
 	a, prov := historyAgent(t, 200000)
 	a.CompactAt = 1000
@@ -123,6 +153,25 @@ func TestCompactSummaryTokensDefault(t *testing.T) {
 	a.CompactSummaryTokens = 4096
 	if got := a.compactSummaryTokens(); got != 4096 {
 		t.Fatalf("summary tokens = %d", got)
+	}
+}
+
+func TestCompactModelDefaultsToCurrentModel(t *testing.T) {
+	a, prov := historyAgent(t, 200000)
+	a.Model = "current-model"
+	msgs := []llm.Message{{Role: "user", Content: "hello"}}
+	if _, _, err := a.buildSummary(context.Background(), msgs, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(prov.models) != 1 || prov.models[0] != "current-model" {
+		t.Fatalf("summary model = %v, want the current model", prov.models)
+	}
+	a.CompactModel = "cheaper-model"
+	if _, _, err := a.buildSummary(context.Background(), msgs, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := prov.models[len(prov.models)-1]; got != "cheaper-model" {
+		t.Fatalf("summary model = %q", got)
 	}
 }
 

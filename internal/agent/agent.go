@@ -71,6 +71,8 @@ type Agent struct {
 	CompactAt int
 	// CompactAuto turns automatic compaction off when false. Nil is on.
 	CompactAuto *bool
+	// CompactPolicy is "fixed" (default) or "adaptive".
+	CompactPolicy string
 	// CompactSummaryTokens is the summary output ceiling.
 	CompactSummaryTokens int
 	// CompactBackground prepares a summary before the trigger when possible.
@@ -95,6 +97,10 @@ type Agent struct {
 	// lastMeasuredInput is the provider-reported input count of the previous
 	// request. It is a lower bound for the next compaction check.
 	lastMeasuredInput int
+	// prevMeasuredInput is the request before that, used for growth rate.
+	prevMeasuredInput int
+	// compactCurrent is the adaptive threshold, kept stable by hysteresis.
+	compactCurrent int
 	// overflowCompacted prevents an overflow retry loop.
 	overflowCompacted bool
 	// prepMu guards the background summary prepared before the trigger.
@@ -166,6 +172,8 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 	a.visualNudges = 0
 	a.emptyTurns = 0
 	a.lastMeasuredInput = 0
+	a.prevMeasuredInput = 0
+	a.compactCurrent = 0
 	a.overflowCompacted = false
 	a.prepMu.Lock()
 	a.prepSummary, a.prepState, a.prepSplit, a.prepInFlight = "", "", 0, false
@@ -350,6 +358,7 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		}
 		a.recordUsage(res.Usage)
 		if res.Usage.In > 0 {
+			a.prevMeasuredInput = a.lastMeasuredInput
 			a.lastMeasuredInput = res.Usage.In
 		}
 		a.calibrateTokens(res.Usage.In, requestEstimate)

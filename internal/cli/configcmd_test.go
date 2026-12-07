@@ -50,6 +50,7 @@ func TestConfigCompactionAndBudgetKeys(t *testing.T) {
 	for _, args := range [][]string{
 		{"set", "compact_at", "150000"},
 		{"set", "compact_auto", "false"},
+		{"set", "compact_policy", "adaptive"},
 		{"set", "compact_summary_tokens", "4096"},
 		{"set", "compact_background", "true"},
 		{"set", "compact_native", "true"},
@@ -71,6 +72,9 @@ func TestConfigCompactionAndBudgetKeys(t *testing.T) {
 	}
 	if cfg.CompactSummaryTokens != 4096 || !cfg.CompactBackground || !cfg.CompactNative {
 		t.Fatalf("compaction config = %+v", cfg)
+	}
+	if cfg.CompactPolicy != "adaptive" {
+		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
 	}
 	if cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
 		t.Fatalf("budgets = %+v", cfg)

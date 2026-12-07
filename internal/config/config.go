@@ -76,6 +76,7 @@ type Config struct {
 	Reasoning             string                `json:"reasoning,omitempty"`
 	CompactAt             int                   `json:"compact_at,omitempty"`
 	CompactAuto           *bool                 `json:"compact_auto,omitempty"`
+	CompactPolicy         string                `json:"compact_policy,omitempty"`
 	CompactSummaryTokens  int                   `json:"compact_summary_tokens,omitempty"`
 	CompactBackground     bool                  `json:"compact_background,omitempty"`
 	CompactNative         bool                  `json:"compact_native,omitempty"`
@@ -209,6 +210,7 @@ func Defaults() *Config {
 		MaxParallelWriters:   DefaultMaxParallelWriters,
 		Mode:                 "create",
 		CompactAuto:          &compactAuto,
+		CompactPolicy:        "fixed",
 		CompactSummaryTokens: 8192,
 		MaxAttempts:          3,
 		MaxToolCalls:         map[string]int{},
@@ -315,6 +317,9 @@ func Load() (*Config, error) {
 	}
 	if c.CompactAuto == nil {
 		c.CompactAuto = boolPtr(true)
+	}
+	if strings.TrimSpace(c.CompactPolicy) == "" {
+		c.CompactPolicy = "fixed"
 	}
 	if c.CompactSummaryTokens <= 0 {
 		c.CompactSummaryTokens = 8192

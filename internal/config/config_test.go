@@ -271,6 +271,9 @@ func TestCompactionAndBudgetDefaults(t *testing.T) {
 	if cfg.CompactSummaryTokens != 8192 {
 		t.Fatalf("summary tokens = %d", cfg.CompactSummaryTokens)
 	}
+	if cfg.CompactPolicy != "fixed" {
+		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
+	}
 	if cfg.MaxAttempts != 3 {
 		t.Fatalf("max attempts = %d", cfg.MaxAttempts)
 	}
@@ -282,7 +285,7 @@ func TestCompactionAndBudgetKeysLoad(t *testing.T) {
 	t.Setenv("WOMBAT_CONFIG", "")
 	raw := `{
 		"version":5,"provider":"openai","model":"gpt-5",
-		"compact_at":150000,"compact_auto":false,"compact_summary_tokens":4096,
+		"compact_at":150000,"compact_auto":false,"compact_policy":"adaptive","compact_summary_tokens":4096,
 		"max_steps":20,"token_budget":500000,"max_attempts":2,
 		"max_tool_calls":{"bash":5}
 	}`
@@ -295,6 +298,9 @@ func TestCompactionAndBudgetKeysLoad(t *testing.T) {
 	}
 	if cfg.CompactAt != 150000 || cfg.CompactAuto == nil || *cfg.CompactAuto {
 		t.Fatalf("compaction = %d auto=%v", cfg.CompactAt, cfg.CompactAuto)
+	}
+	if cfg.CompactPolicy != "adaptive" {
+		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
 	}
 	if cfg.CompactSummaryTokens != 4096 || cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
 		t.Fatalf("budgets = %+v", cfg)

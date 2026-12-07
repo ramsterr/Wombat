@@ -178,6 +178,14 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 }
 
 func (a *Agent) compactionTrigger() int {
+	base := a.fixedCompactionTrigger()
+	if a.CompactPolicy != "adaptive" {
+		return base
+	}
+	return a.adaptiveCompactionTrigger(base)
+}
+
+func (a *Agent) fixedCompactionTrigger() int {
 	trigger := a.ContextWindow - compactReserve - compactSafety
 	if a.CompactAt > 0 && a.CompactAt < trigger {
 		trigger = a.CompactAt
@@ -186,6 +194,82 @@ func (a *Agent) compactionTrigger() int {
 		trigger = a.ContextWindow / 2
 	}
 	return trigger
+}
+
+// adaptiveCompactionTrigger moves the fixed threshold inside a bounded band.
+// Cached input is cheap, so a high cache hit rate raises the threshold;
+// uncached/growing input and a half-used token budget lower it. The band and
+// hysteresis keep the policy from oscillating or compacting destructively.
+func (a *Agent) adaptiveCompactionTrigger(base int) int {
+	if base <= 0 {
+		return base
+	}
+	u := a.Usage()
+	if u.In <= 0 {
+		return base
+	}
+	candidate := base
+	cacheRatio := float64(u.Cached) / float64(u.In)
+	switch {
+	case cacheRatio > 0.85:
+		candidate += base * 15 / 100
+	case cacheRatio < 0.5:
+		candidate -= base * 15 / 100
+	}
+	if a.prevMeasuredInput > 0 && a.lastMeasuredInput > a.prevMeasuredInput {
+		growth := a.lastMeasuredInput - a.prevMeasuredInput
+		if growth > base/10 {
+			candidate -= base * 10 / 100
+		}
+	}
+	if a.TokenBudget > 0 {
+		used := u.Total()
+		switch {
+		case used*4 >= a.TokenBudget*3:
+			candidate -= base * 40 / 100
+		case used*2 >= a.TokenBudget:
+			candidate -= base * 20 / 100
+		}
+	}
+	min := base / 2
+	if min < 16000 {
+		min = 16000
+	}
+	if min > base {
+		min = base
+	}
+	max := base + base/2
+	if modelMax := a.ContextWindow - compactReserve - compactSafety; modelMax > 0 && max > modelMax {
+		max = modelMax
+	}
+	if max < base {
+		max = base
+	}
+	if candidate < min {
+		candidate = min
+	}
+	if candidate > max {
+		candidate = max
+	}
+	if a.compactCurrent > 0 && absInt(candidate-a.compactCurrent) < base/10 {
+		return a.compactCurrent
+	}
+	if candidate != a.compactCurrent {
+		a.Trace.Emit("compact_policy", map[string]any{
+			"base": base, "current": candidate, "cache_ratio": cacheRatio,
+			"measured": a.lastMeasuredInput, "previous": a.prevMeasuredInput,
+			"token_budget": a.TokenBudget,
+		})
+		a.compactCurrent = candidate
+	}
+	return candidate
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // maybePrepareSummary starts a background summary before the compaction

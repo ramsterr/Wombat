@@ -626,6 +626,7 @@ func (c *chat) rebuild(reset bool) error {
 		Compact:              true,
 		CompactAt:            c.cfg.CompactAt,
 		CompactAuto:          c.cfg.CompactAuto,
+		CompactPolicy:        c.cfg.CompactPolicy,
 		CompactSummaryTokens: c.cfg.CompactSummaryTokens,
 		CompactBackground:    c.cfg.CompactBackground,
 		CompactNative:        c.cfg.CompactNative,

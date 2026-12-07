@@ -194,6 +194,7 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 		Compact:              true,
 		CompactAt:            cfg.CompactAt,
 		CompactAuto:          cfg.CompactAuto,
+		CompactPolicy:        cfg.CompactPolicy,
 		CompactSummaryTokens: cfg.CompactSummaryTokens,
 		CompactBackground:    cfg.CompactBackground,
 		CompactNative:        cfg.CompactNative,

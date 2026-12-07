@@ -533,15 +533,22 @@ cost-sensitive 1M-token model. Set an explicit ceiling:
 ```sh
 wombat config set compact_at 150000          # start compacting at 150k
 wombat config set compact_auto false         # manual /compact only
+wombat config set compact_policy adaptive    # bounded adaptive threshold
 wombat config set compact_summary_tokens 8192
 wombat config set compact_background true    # precompute at ~80% of compact_at
-wombat config set compact_model gpt-5-mini   # cheaper summary model
+# compact_model is unset by default: summaries use your current model.
+# Set it only to route summaries elsewhere: wombat config set compact_model <model>
 ```
 
 `compact_at 0` keeps the model-window trigger. `compact_native true` asks a
 provider that implements native compaction (none do yet) to compact instead of
 the local summarizer. `/compact <focus>` passes guidance such as
 `/compact focus on the audio pace`.
+
+`compact_policy fixed` is the default. `adaptive` moves `compact_at` inside a
+bounded band (`[base/2, base*1.5]`) using the measured input, cache hit rate,
+growth per step, and remaining token budget. It never goes below 16k or above
+the model trigger, and hysteresis stops it from oscillating.
 
 The lead also has general run budgets:
 

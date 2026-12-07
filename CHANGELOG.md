@@ -15,6 +15,9 @@ All notable changes to Wombat are recorded here. The format follows
   durable file trail across the summary, can precompute a background summary,
   uses a provider `Compactor` when available, and recovers from a context
   overflow before dropping exchanges. `/compact <focus>` guides the summary.
+  `compact_policy adaptive` is an opt-in bounded policy that moves the
+  threshold with measured input, cache hit rate, growth, and remaining token
+  budget; `fixed` remains the default.
 - **Cache-stable system prompts.** The todo list no longer rides in the
   system prompt, which used to change every step and defeat provider prompt
   caching. Volatile state now travels as a trailing `[Task state]` message,
