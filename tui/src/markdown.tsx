@@ -3,6 +3,8 @@ import { TextAttributes } from "@opentui/core"
 import type { ThemeColors } from "./protocol.js"
 
 type InlineToken = { text: string; kind: "plain" | "code" | "bold" | "italic" | "link" }
+type CellLine = InlineToken[]
+type StyledChar = { text: string; kind: InlineToken["kind"]; width: number }
 
 const inlinePattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s)]+)/g
 
@@ -27,26 +29,24 @@ function inlineTokens(value: string): InlineToken[] {
   return out
 }
 
+function inlineNode(token: InlineToken, colors: ThemeColors) {
+  switch (token.kind) {
+    case "code":
+      return <span style={{ fg: colors.code }}>{token.text}</span>
+    case "bold":
+      return <strong>{token.text}</strong>
+    case "italic":
+      return <em>{token.text}</em>
+    case "link":
+      return <u><span style={{ fg: colors.link }}>{token.text}</span></u>
+    default:
+      return token.text
+  }
+}
+
 function Inline(props: { value: string; colors: ThemeColors }) {
   const tokens = createMemo(() => inlineTokens(props.value))
-  return (
-    <For each={tokens()}>
-      {(token) => {
-        switch (token.kind) {
-          case "code":
-            return <span style={{ fg: props.colors.code }}>{token.text}</span>
-          case "bold":
-            return <strong>{token.text}</strong>
-          case "italic":
-            return <em>{token.text}</em>
-          case "link":
-            return <u><span style={{ fg: props.colors.link }}>{token.text}</span></u>
-          default:
-            return token.text
-        }
-      }}
-    </For>
-  )
+  return <For each={tokens()}>{(token) => inlineNode(token, props.colors)}</For>
 }
 
 function DiffLine(props: { line: string; colors: ThemeColors }) {
@@ -97,7 +97,7 @@ function CodeBlock(props: { lines: string[]; lang: string; colors: ThemeColors }
 
 type Block =
   | { kind: "blank" }
-  | { kind: "text"; text: string; heading?: number; bullet?: boolean; number?: string; quote?: boolean }
+  | { kind: "text"; text: string; heading?: number; bullet?: boolean; number?: string; quote?: boolean; indent?: number }
   | { kind: "rule" }
   | { kind: "code"; lines: string[]; lang: string }
   | { kind: "table"; rows: string[][]; header: boolean }
@@ -144,12 +144,12 @@ function blocks(value: string): Block[] {
       continue
     }
     if (/^[-*+]\s+/.test(trimmed)) {
-      out.push({ kind: "text", text: trimmed.replace(/^[-*+]\s+/, ""), bullet: true })
+      out.push({ kind: "text", text: trimmed.replace(/^[-*+]\s+/, ""), bullet: true, indent: listIndent(raw) })
       continue
     }
     const numbered = /^(\d+[.)])\s+(.*)$/.exec(trimmed)
     if (numbered) {
-      out.push({ kind: "text", text: numbered[2] ?? "", number: numbered[1] })
+      out.push({ kind: "text", text: numbered[2] ?? "", number: numbered[1], indent: listIndent(raw) })
       continue
     }
     if (trimmed.startsWith("> ")) {
@@ -159,6 +159,10 @@ function blocks(value: string): Block[] {
     out.push({ kind: "text", text: raw.trimEnd() })
   }
   return out
+}
+
+function listIndent(raw: string): number {
+  return Math.min(6, Math.floor((raw.length - raw.trimStart().length) / 2))
 }
 
 function splitRow(line: string): string[] {
@@ -178,51 +182,198 @@ function plainCell(value: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 }
 
-function Table(props: { rows: string[][]; colors: ThemeColors }) {
-  const cols = createMemo(() => Math.max(...props.rows.map((row) => row.length), 1))
-  const widths = createMemo(() => {
-    const out = Array.from({ length: cols() }, () => 1)
-    for (const row of props.rows) {
-      for (let i = 0; i < out.length; i++) {
-        out[i] = Math.max(out[i] ?? 1, Array.from(plainCell(row[i] ?? "")).length)
+const minColumnWidth = 4
+const minReadableColumnWidth = 6
+const maxColumnWidth = 64
+
+// charWidth treats East Asian and emoji code points as two cells and combining
+// marks as zero, so borders stay aligned with what the terminal actually draws.
+function charWidth(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0
+  if (code === 0 || code < 32 || (code >= 0x7f && code < 0xa0)) return 0
+  if (code >= 0x0300 && code <= 0x036f) return 0
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe10 && code <= 0xfe19) ||
+    (code >= 0xfe30 && code <= 0xfe6f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1f64f) ||
+    (code >= 0x1f900 && code <= 0x1f9ff) ||
+    (code >= 0x20000 && code <= 0x3fffd)
+  ) {
+    return 2
+  }
+  return 1
+}
+
+function textWidth(value: string): number {
+  let width = 0
+  for (const ch of value) width += charWidth(ch)
+  return width
+}
+
+function tokensWidth(tokens: CellLine): number {
+  let width = 0
+  for (const token of tokens) width += textWidth(token.text)
+  return width
+}
+
+// tableWidth covers the left border, one space of padding per side of every
+// column, the separators between columns, and the right border.
+function tableWidth(widths: number[]): number {
+  return widths.reduce((sum, width) => sum + width, 0) + widths.length * 3 + 1
+}
+
+// fitColumns shares the available content budget proportionally to how much
+// each column wants, never dropping below minColumnWidth. It returns null when
+// even that would be too cramped to read, which triggers the stacked layout.
+function fitColumns(natural: number[], available: number): number[] | null {
+  const count = natural.length
+  const budget = available - (count * 3 + 1)
+  if (budget < count * minReadableColumnWidth) return null
+  const extra = budget - count * minColumnWidth
+  const weights = natural.map((width) => Math.max(0, width - minColumnWidth))
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0)
+  if (weightSum === 0) return natural.map(() => minColumnWidth)
+  const widths = weights.map((weight) => minColumnWidth + Math.floor((extra * weight) / weightSum))
+  const remainders = weights
+    .map((weight, index) => {
+      const exact = (extra * weight) / weightSum
+      return { index, remainder: exact - Math.floor(exact) }
+    })
+    .sort((a, b) => b.remainder - a.remainder)
+  let left = budget - widths.reduce((sum, width) => sum + width, 0)
+  while (left > 0) {
+    let added = false
+    for (const { index } of remainders) {
+      if (left <= 0) break
+      if ((widths[index] ?? 0) < (natural[index] ?? 0)) {
+        widths[index] = (widths[index] ?? 0) + 1
+        left--
+        added = true
       }
     }
-    return out
-  })
+    if (!added) break
+  }
+  return widths
+}
+
+function styledChars(tokens: InlineToken[]): StyledChar[] {
+  const out: StyledChar[] = []
+  for (const token of tokens) {
+    for (const ch of token.text) out.push({ text: ch, kind: token.kind, width: charWidth(ch) })
+  }
+  return out
+}
+
+function charsToTokens(chars: StyledChar[]): CellLine {
+  const out: CellLine = []
+  for (const char of chars) {
+    const last = out[out.length - 1]
+    if (last && last.kind === char.kind) last.text += char.text
+    else out.push({ text: char.text, kind: char.kind })
+  }
+  return out
+}
+
+function trimChars(chars: StyledChar[]): StyledChar[] {
+  let start = 0
+  let end = chars.length
+  while (start < end && ((chars[start]?.text ?? "") === " " || (chars[start]?.text ?? "") === "\t")) start++
+  while (end > start && ((chars[end - 1]?.text ?? "") === " " || (chars[end - 1]?.text ?? "") === "\t")) end--
+  return chars.slice(start, end)
+}
+
+// wrapCell word-wraps a cell into styled lines, hard-breaking words that are
+// longer than the column so inline formatting survives wrapping.
+function wrapCell(value: string, width: number): CellLine[] {
+  const chars = styledChars(inlineTokens(value))
+  const limit = Math.max(1, width)
+  const lines: CellLine[] = []
+  let line: StyledChar[] = []
+  let lineWidth = 0
+  let lastBreak = -1
+  const resetBreak = (rest: StyledChar[]) => {
+    line = rest
+    lineWidth = rest.reduce((sum, char) => sum + char.width, 0)
+    lastBreak = -1
+    for (let i = 0; i < line.length; i++) {
+      if (line[i]?.text === " ") lastBreak = i + 1
+    }
+  }
+  const flush = (rest: StyledChar[]) => {
+    lines.push(charsToTokens(trimChars(line)))
+    resetBreak(trimChars(rest))
+  }
+  for (const char of chars) {
+    if (char.text === "\n") {
+      flush([])
+      continue
+    }
+    if (lineWidth + char.width > limit && line.length > 0) {
+      const cut = lastBreak > 0 ? lastBreak : line.length
+      flush(line.slice(cut))
+    }
+    line.push(char)
+    lineWidth += char.width
+    if (char.text === " ") lastBreak = line.length
+  }
+  lines.push(charsToTokens(trimChars(line)))
+  return lines
+}
+
+type FittedTableLayout = {
+  widths: number[]
+  cells: CellLine[][][]
+  heights: number[]
+}
+
+function FittedTable(props: { layout: FittedTableLayout; colors: ThemeColors }) {
   const borderLine = (left: string, middle: string, right: string) => (
     <text fg={props.colors.border} wrapMode="none">
-      {left + widths().map((width) => "─".repeat(width + 2)).join(middle) + right}
-    </text>
-  )
-  const row = (cells: string[], header: boolean) => (
-    <text
-      wrapMode="none"
-      truncate
-      fg={props.colors.text}
-      attributes={header ? TextAttributes.BOLD : undefined}
-    >
-      <span style={{ fg: props.colors.border }}>│</span>
-      <For each={cells}>
-        {(cell, index) => (
-          <>
-            <span> </span>
-            <Inline value={cell} colors={props.colors} />
-            <span style={{ fg: props.colors.border }}>
-              {" ".repeat(Math.max(1, (widths()[index()] ?? 1) - Array.from(plainCell(cell)).length + 1))}│
-            </span>
-          </>
-        )}
-      </For>
+      {left + props.layout.widths.map((width) => "─".repeat(width + 2)).join(middle) + right}
     </text>
   )
   return (
     <box flexDirection="column" marginTop={1} marginBottom={1}>
       {borderLine("┌", "┬", "┐")}
-      <For each={props.rows}>
-        {(cells, index) => (
+      <For each={props.layout.cells}>
+        {(cells, row) => (
           <>
-            {row(cells, index() === 0)}
-            <Show when={index() === 0}>{borderLine("├", "┼", "┤")}</Show>
+            <For each={Array.from({ length: props.layout.heights[row()] ?? 1 }, (_, line) => line)}>
+              {(line) => (
+                <text
+                  wrapMode="none"
+                  fg={props.colors.text}
+                  attributes={row() === 0 ? TextAttributes.BOLD : undefined}
+                  selectable
+                  selectionBg={props.colors.accent}
+                  selectionFg={props.colors.ink}
+                >
+                  <span style={{ fg: props.colors.border }}>│</span>
+                  <For each={props.layout.widths}>
+                    {(width, column) => {
+                      const tokens = () => cells[column()]?.[line] ?? []
+                      return (
+                        <>
+                          <span> </span>
+                          <For each={tokens()}>{(token) => inlineNode(token, props.colors)}</For>
+                          <span style={{ fg: props.colors.border }}>
+                            {" ".repeat(Math.max(0, width - tokensWidth(tokens())) + 1)}
+                          </span>
+                          <span style={{ fg: props.colors.border }}>│</span>
+                        </>
+                      )
+                    }}
+                  </For>
+                </text>
+              )}
+            </For>
+            <Show when={row() === 0}>{borderLine("├", "┼", "┤")}</Show>
           </>
         )}
       </For>
@@ -231,8 +382,82 @@ function Table(props: { rows: string[][]; colors: ThemeColors }) {
   )
 }
 
-export function Markdown(props: { text: string; colors: ThemeColors; streaming?: boolean }) {
+// StackedTable is the fallback for tables that cannot keep readable columns:
+// each field becomes "Header: value" and wraps like ordinary prose.
+function StackedTable(props: { rows: string[][]; colors: ThemeColors }) {
+  const header = () => props.rows[0] ?? []
+  const hasHeader = () => props.rows.length > 1
+  const body = () => (hasHeader() ? props.rows.slice(1) : props.rows)
+  return (
+    <box
+      flexDirection="column"
+      marginTop={1}
+      marginBottom={1}
+      border={["left"]}
+      borderColor={props.colors.border}
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      <For each={body()}>
+        {(cells, row) => (
+          <box flexDirection="column" marginTop={row() > 0 ? 1 : 0}>
+            <For each={cells}>
+              {(cell, column) => (
+                <Show when={cell.trim().length > 0}>
+                  <text
+                    wrapMode="word"
+                    fg={props.colors.text}
+                    selectable
+                    selectionBg={props.colors.accent}
+                    selectionFg={props.colors.ink}
+                  >
+                    <Show when={hasHeader() && (header()[column()] ?? "").trim().length > 0}>
+                      <strong>{header()[column()]}</strong>
+                      <span style={{ fg: props.colors.dim }}>: </span>
+                    </Show>
+                    <Inline value={cell} colors={props.colors} />
+                  </text>
+                </Show>
+              )}
+            </For>
+          </box>
+        )}
+      </For>
+    </box>
+  )
+}
+
+function Table(props: { rows: string[][]; colors: ThemeColors; width: number }) {
+  const cols = createMemo(() => Math.max(...props.rows.map((row) => row.length), 1))
+  const layout = createMemo((): FittedTableLayout | null => {
+    const count = cols()
+    const natural = Array.from({ length: count }, () => 1)
+    for (const row of props.rows) {
+      for (let i = 0; i < count; i++) {
+        natural[i] = Math.max(natural[i] ?? 1, Math.min(textWidth(plainCell(row[i] ?? "")), maxColumnWidth))
+      }
+    }
+    const available = Math.max(8, Math.floor(props.width))
+    let widths = natural
+    if (tableWidth(natural) > available) {
+      const fitted = fitColumns(natural, available)
+      if (!fitted) return null
+      widths = fitted
+    }
+    const cells = props.rows.map((row) => widths.map((width, column) => wrapCell(row[column] ?? "", width)))
+    const heights = cells.map((row) => Math.max(1, ...row.map((cell) => cell.length)))
+    return { widths, cells, heights }
+  })
+  return (
+    <Show when={layout()} fallback={<StackedTable rows={props.rows} colors={props.colors} />}>
+      <FittedTable layout={layout()!} colors={props.colors} />
+    </Show>
+  )
+}
+
+export function Markdown(props: { text: string; colors: ThemeColors; streaming?: boolean; width?: number }) {
   const parsed = createMemo(() => blocks(props.text))
+  const width = () => Math.max(12, Math.floor(props.width ?? 100))
   return (
     <box flexDirection="column">
       <For each={parsed()}>
@@ -241,11 +466,11 @@ export function Markdown(props: { text: string; colors: ThemeColors; streaming?:
             case "blank":
               return <text> </text>
             case "rule":
-              return <text fg={props.colors.border}>{"─".repeat(48)}</text>
+              return <text fg={props.colors.border}>{"─".repeat(Math.max(4, Math.min(width(), 48)))}</text>
             case "code":
               return <CodeBlock lines={block.lines} lang={block.lang} colors={props.colors} />
             case "table":
-              return <Table rows={block.rows} colors={props.colors} />
+              return <Table rows={block.rows} colors={props.colors} width={width()} />
             case "text": {
               const last = () => index() === parsed().length - 1
               const heading = block.heading ?? 0
@@ -263,7 +488,7 @@ export function Markdown(props: { text: string; colors: ThemeColors; streaming?:
                         : props.colors.text
                   }
                   attributes={heading ? TextAttributes.BOLD : block.quote ? TextAttributes.ITALIC : undefined}
-                  paddingLeft={block.quote ? 1 : 0}
+                  paddingLeft={(block.quote ? 1 : 0) + (block.indent ?? 0) * 2}
                 >
                   <Show when={heading > 0}>
                     <span style={{ fg: props.colors.faint }}>{"#".repeat(heading)}{" "}</span>
