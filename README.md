@@ -564,6 +564,10 @@ same media output path, the next attempt is refused and the model is told to
 keep the best result. Set it to 0 to disable. `max_tool_calls.<tool>` covers
 tools that regenerate under different paths.
 
+For repeated generation, prefer one script and one run over one tool call per
+asset. Wombat's create-mode note now says this; it is the largest call-count
+saving for long creative pipelines.
+
 ### Common settings
 
 ```sh
