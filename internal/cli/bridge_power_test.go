@@ -119,3 +119,22 @@ func TestBridgeOpenSessionRestoresPower(t *testing.T) {
 		t.Fatalf("state power = %v", got)
 	}
 }
+
+func TestBridgeNewSessionResetsPower(t *testing.T) {
+	b, old := bridgePowerTest(t)
+	b.power = bridgePowerZen
+	old.Meta.Power = bridgePowerZen
+	if err := old.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	b.newSession()
+	if got := b.currentPower(); got != bridgePowerMax {
+		t.Fatalf("new session power = %q, want max", got)
+	}
+	if b.sess == nil || b.sess.ID() == old.ID() {
+		t.Fatal("new session was not created")
+	}
+	if b.sess.Meta.Power != bridgePowerMax {
+		t.Fatalf("new session meta power = %q", b.sess.Meta.Power)
+	}
+}

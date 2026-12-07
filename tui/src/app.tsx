@@ -51,6 +51,7 @@ const emptyState: SessionState = {
   provider: "",
   model: "",
   mode: "create",
+  power: "max",
   cwd: "",
   branch: "",
   session: "",
