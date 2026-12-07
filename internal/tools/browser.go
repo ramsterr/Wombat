@@ -1,16 +1,14 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"image"
-	_ "image/png"
 	"strings"
 	"time"
 
 	"github.com/ramsterr/Wombat/internal/browser"
+	"github.com/ramsterr/Wombat/internal/media"
 )
 
 // Browser drives a real Chromium page, so frontend work can be opened,
@@ -115,16 +113,29 @@ func (t *Browser) runAction(ctx context.Context, env *Env, session *browser.Sess
 		if err != nil {
 			return "", err
 		}
-		width, height := 0, 0
-		if cfg, _, err := image.DecodeConfig(bytes.NewReader(shot)); err == nil {
-			width, height = cfg.Width, cfg.Height
+		prepared, err := media.PrepareBytes(imageOptions(env), shot, "image/png", "screenshot.png")
+		viewportInstead := false
+		if err != nil && a.FullPage {
+			// A very tall page can need more memory to decode than the
+			// budget allows. The viewport is still useful and always fits.
+			if retry, rerr := session.Screenshot(ctx, false); rerr == nil {
+				if again, perr := media.PrepareBytes(imageOptions(env), retry, "image/png", "screenshot.png"); perr == nil {
+					prepared, err, viewportInstead = again, nil, true
+				}
+			}
 		}
-		name := "screenshot.png"
-		if width > 0 && height > 0 {
-			name = fmt.Sprintf("screenshot-%dx%d.png", width, height)
+		if err != nil {
+			return "", err
 		}
-		env.AddMedia(Media{Data: shot, Size: int64(len(shot)), MIME: "image/png", Name: name})
-		return fmt.Sprintf("screenshot (%dx%d, %d bytes); attached for you to look at", width, height, len(shot)), nil
+		name := fmt.Sprintf("screenshot-%dx%d%s", prepared.Width, prepared.Height, media.ExtForMIME(prepared.MIME))
+		env.AddMedia(Media{Data: prepared.Data, Size: prepared.Size, MIME: prepared.MIME, Name: name, Note: prepared.Note})
+		out := fmt.Sprintf("screenshot (%dx%d, %d bytes); attached for you to look at", prepared.Width, prepared.Height, prepared.Size)
+		if viewportInstead {
+			out += "; the full-page capture was too large to decode safely, so this is the viewport"
+		} else if prepared.Note != "" {
+			out += "; " + prepared.Note
+		}
+		return out, nil
 	case "click":
 		if strings.TrimSpace(a.Selector) == "" {
 			return "", fmt.Errorf("selector is required")

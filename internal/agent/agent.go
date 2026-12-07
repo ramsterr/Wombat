@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -21,14 +22,15 @@ import (
 )
 
 type Hooks struct {
-	OnText       func(string)
-	OnReasoning  func(string)
-	OnTool       func(name, detail string)
-	OnToolResult func(name, result string, dur time.Duration)
-	OnUsage      func(u llm.Usage, historyTokens int)
-	OnCompact    func(kind string, before, after int)
-	OnReset      func()
-	OnRetry      func(attempt int, err error, delay time.Duration)
+	OnText         func(string)
+	OnReasoning    func(string)
+	OnTool         func(name, detail string)
+	OnToolResult   func(name, result string, dur time.Duration)
+	OnUsage        func(u llm.Usage, historyTokens int)
+	OnCompact      func(kind string, before, after int)
+	OnCompactError func(kind string, err error)
+	OnReset        func()
+	OnRetry        func(attempt int, err error, delay time.Duration)
 }
 
 type Agent struct {
@@ -64,12 +66,69 @@ type Agent struct {
 	// CompactModel optionally routes compaction summaries to a cheaper
 	// model; empty uses the session model.
 	CompactModel string
+	// CompactAt is a token threshold independent of the model window. Zero
+	// uses the model-window trigger.
+	CompactAt int
+	// CompactAuto turns automatic compaction off when false. Nil is on.
+	CompactAuto *bool
+	// CompactPolicy is "fixed" (default) or "adaptive".
+	CompactPolicy string
+	// CompactSummaryTokens is the summary output ceiling.
+	CompactSummaryTokens int
+	// CompactBackground prepares a summary before the trigger when possible.
+	CompactBackground bool
+	// CompactNative asks a provider that implements llm.Compactor to compact.
+	CompactNative bool
+	// TokenBudget caps cumulative input+output tokens for the run. Zero is
+	// unlimited.
+	TokenBudget int
+	// MaxAttempts caps repeated attempts at the same media artifact. Zero is
+	// unlimited.
+	MaxAttempts int
+	// MaxToolCalls caps calls per tool name. Nil or zero is unlimited.
+	MaxToolCalls map[string]int
+	// MaxVerifyCalls caps verify/run_checks calls after the last real change.
+	// Zero is unlimited.
+	MaxVerifyCalls int
+	// MaxInspectCalls caps read-only inspections of a produced artifact
+	// before the next real change. Zero is unlimited.
+	MaxInspectCalls int
+	// MaxSteps remains the per-run model step cap. Zero is unlimited.
 
 	mu    sync.Mutex
 	usage UsageStats
 	// tokenScale calibrates the heuristic token estimate against the
 	// provider's reported input tokens. Zero means not yet calibrated.
 	tokenScale float64
+	// runStartTokens is the cumulative usage when the current run began, so
+	// TokenBudget is per run rather than per session.
+	runStartTokens int
+	// lastMeasuredInput is the provider-reported input count of the previous
+	// request. It is a lower bound for the next compaction check.
+	lastMeasuredInput int
+	// prevMeasuredInput is the request before that, used for growth rate.
+	prevMeasuredInput int
+	// compactCurrent is the adaptive threshold, kept stable by hysteresis.
+	compactCurrent int
+	// overflowCompacted prevents an overflow retry loop.
+	overflowCompacted bool
+	// prepMu guards the background summary prepared before the trigger.
+	prepMu         sync.Mutex
+	prepSummary    string
+	prepState      string
+	prepSplit      int
+	prepInFlight   bool
+	prepGeneration int
+
+	// budgetMu guards the per-run tool and artifact counters.
+	budgetMu           sync.Mutex
+	toolCalls          map[string]int
+	artifactAttempts   map[string]int
+	artifactResults    map[string]string
+	verifySinceChange  int
+	verificationPassed bool
+	inspectCalls       int
+	artifactActive     string
 
 	// steer queues user messages that arrive while a run is active.
 	steerMu sync.Mutex
@@ -122,9 +181,27 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		defer a.RunEnd()
 	}
 	a.markStarted()
+	a.runStartTokens = a.Usage().Total()
 	a.visualPending = nil
 	a.visualNudges = 0
 	a.emptyTurns = 0
+	a.lastMeasuredInput = 0
+	a.prevMeasuredInput = 0
+	a.compactCurrent = 0
+	a.overflowCompacted = false
+	a.prepMu.Lock()
+	a.prepSummary, a.prepState, a.prepSplit, a.prepInFlight = "", "", 0, false
+	a.prepGeneration++
+	a.prepMu.Unlock()
+	a.budgetMu.Lock()
+	a.toolCalls = map[string]int{}
+	a.artifactAttempts = map[string]int{}
+	a.artifactResults = map[string]string{}
+	a.verifySinceChange = 0
+	a.verificationPassed = false
+	a.inspectCalls = 0
+	a.artifactActive = ""
+	a.budgetMu.Unlock()
 	traceStart := time.Now()
 	traceUsage := a.Usage()
 	a.Trace.Emit("run_start", map[string]any{"model": a.Model, "max_steps": a.MaxSteps})
@@ -196,7 +273,11 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		system += "\n\n" + note
 	}
 	for step := 0; maxSteps <= 0 || step < maxSteps; step++ {
+		if a.TokenBudget > 0 && a.runTokens() >= a.TokenBudget {
+			return fmt.Errorf("token budget exhausted after %d tokens (limit %d)", a.runTokens(), a.TokenBudget)
+		}
 		if a.Compact {
+			a.maybePrepareSummary(ctx)
 			a.maybeCompact(ctx)
 		}
 		// A steering message queued while the last model call was streaming
@@ -217,6 +298,14 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		a.Trace.Emit("prompt", stats.Fields(step+1))
 		requestEstimate := stats.SystemTokens + stats.ToolSchemaTokens + stats.HistoryTokens
 		res, err := a.Provider.Chat(ctx, a.request(stepSystem, defs), a.Hooks.OnText)
+		if err != nil && llm.InvalidRequest(err) && a.Compact && !a.overflowCompacted && ctx.Err() == nil {
+			// The estimate was too low for the provider. Compact before the
+			// destructive repair path gets a chance to drop exchanges.
+			a.overflowCompacted = true
+			if cerr := a.CompactNowFocus(ctx, "The previous request overflowed the context window. Preserve the current task state so work can continue."); cerr == nil {
+				res, err = a.Provider.Chat(ctx, a.request(stepSystem, defs), a.Hooks.OnText)
+			}
+		}
 		if err != nil && llm.InvalidRequest(err) {
 			// The provider rejected the request itself. The history is the
 			// problem, so repair it and try again: otherwise every later
@@ -286,6 +375,10 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 			return err
 		}
 		a.recordUsage(res.Usage)
+		if res.Usage.In > 0 {
+			a.prevMeasuredInput = a.lastMeasuredInput
+			a.lastMeasuredInput = res.Usage.In
+		}
 		a.calibrateTokens(res.Usage.In, requestEstimate)
 		a.Trace.Emit("model_usage", map[string]any{
 			"step":               step + 1,
@@ -540,13 +633,24 @@ func (a *Agent) callTool(ctx context.Context, tc llm.ToolCall, blocked bool) too
 				tc.Name, maxRepeatedToolCall+1),
 		}
 	}
+	if msg := a.budgetBlocked(tc); msg != "" {
+		return toolResult{content: msg}
+	}
+	if msg := a.verificationBlocked(tc); msg != "" {
+		return toolResult{content: msg}
+	}
+	if msg := a.inspectionBlocked(tc); msg != "" {
+		return toolResult{content: msg}
+	}
 	a.Trace.Emit("tool_start", map[string]any{"name": tc.Name, "detail": tools.RedactSecrets(tools.Truncate(toolDetail(tc), 0, 0, 500))})
 	start := time.Now()
 	var content string
+	var execErr error
 	if ctx.Err() != nil {
 		content = "error: " + interruptionMessage(ctx)
 	} else {
 		out, err := a.execTool(ctx, tc)
+		execErr = err
 		switch {
 		case ctx.Err() != nil:
 			content = "error: " + interruptionMessage(ctx)
@@ -559,7 +663,152 @@ func (a *Agent) callTool(ctx context.Context, tc llm.ToolCall, blocked bool) too
 	// Credentials never enter the conversation, even if a command printed
 	// them or the user approved a read of a secrets file.
 	content = tools.RedactSecrets(content)
+	if isMutatingTool(tc) && execErr == nil {
+		a.resetVerification()
+	}
+	if isVerificationTool(tc.Name) {
+		content = a.finishVerification(tc.Name, content, execErr)
+	}
+	content = a.artifactSettleNote(tc, content)
 	return toolResult{content: tools.Truncate(content, 0, 0, 64*1024), duration: time.Since(start)}
+}
+
+func isVerificationTool(name string) bool {
+	return name == "verify" || name == "run_checks"
+}
+
+func isMutatingTool(tc llm.ToolCall) bool {
+	switch tc.Name {
+	case "write", "edit", "apply_patch":
+		return true
+	case "bash":
+		return tools.MayMutate(toolArg(tc, "command"))
+	}
+	return false
+}
+
+// verificationBlocked stops repeated checks against an unchanged workspace.
+// A check after a real mutation is allowed again.
+func (a *Agent) verificationBlocked(tc llm.ToolCall) string {
+	if !isVerificationTool(tc.Name) {
+		return ""
+	}
+	a.budgetMu.Lock()
+	defer a.budgetMu.Unlock()
+	if a.verificationPassed {
+		return "error: verification already passed for the current workspace. Do not run another check; report the result or the remaining risk."
+	}
+	if a.MaxVerifyCalls > 0 && a.verifySinceChange >= a.MaxVerifyCalls {
+		return fmt.Sprintf("error: verification budget exhausted (%d checks since the last change). Report the last result or the exact failure.", a.MaxVerifyCalls)
+	}
+	a.verifySinceChange++
+	return ""
+}
+
+func (a *Agent) finishVerification(name, content string, execErr error) string {
+	passed := false
+	switch {
+	case execErr == nil && name == "run_checks":
+		var r struct {
+			Passed bool `json:"passed"`
+		}
+		if json.Unmarshal([]byte(content), &r) == nil {
+			passed = r.Passed
+		} else {
+			passed = !strings.Contains(content, `"passed": false`) && !strings.Contains(content, `"passed": "false"`)
+		}
+	case execErr == nil:
+		passed = true
+	case strings.Contains(execErr.Error(), "no checks detected"):
+		passed = true
+		content = "[no project checks detected; do not re-run verification]\n" + content
+	}
+	if passed {
+		a.budgetMu.Lock()
+		a.verificationPassed = true
+		a.budgetMu.Unlock()
+		content = "[verification passed — stop re-checking unless a named requirement failed]\n" + content
+	}
+	return content
+}
+
+func (a *Agent) resetVerification() {
+	a.budgetMu.Lock()
+	a.verificationPassed = false
+	a.verifySinceChange = 0
+	a.budgetMu.Unlock()
+}
+
+func isInspectionCall(tc llm.ToolCall) bool {
+	if tc.Name == "read" {
+		return true
+	}
+	if tc.Name == "bash" {
+		return !tools.MayMutate(toolArg(tc, "command"))
+	}
+	return false
+}
+
+// inspectionBlocked stops repeated read-only checks of a produced artifact.
+// A real mutation resets the budget, so fixing a failed check is allowed.
+func (a *Agent) inspectionBlocked(tc llm.ToolCall) string {
+	a.budgetMu.Lock()
+	defer a.budgetMu.Unlock()
+	if isMutatingTool(tc) {
+		a.inspectCalls = 0
+		if target := artifactTarget(tc); target != "" {
+			a.artifactActive = target
+		}
+		return ""
+	}
+	if a.artifactActive == "" || a.MaxInspectCalls <= 0 || !isInspectionCall(tc) {
+		return ""
+	}
+	a.inspectCalls++
+	if a.inspectCalls > a.MaxInspectCalls {
+		return fmt.Sprintf("error: %s has been inspected %d times without a change. Stop checking: report the result or the exact remaining mismatch.", a.artifactActive, a.MaxInspectCalls)
+	}
+	return ""
+}
+
+// budgetBlocked enforces the per-tool call budget and the per-artifact attempt
+// budget. It runs before the tool, so a blocked regeneration costs nothing.
+func (a *Agent) budgetBlocked(tc llm.ToolCall) string {
+	a.budgetMu.Lock()
+	defer a.budgetMu.Unlock()
+	if a.toolCalls == nil {
+		a.toolCalls = map[string]int{}
+	}
+	a.toolCalls[tc.Name]++
+	if limit := a.MaxToolCalls[tc.Name]; limit > 0 && a.toolCalls[tc.Name] > limit {
+		return fmt.Sprintf("error: %s call budget exhausted for this run (%d calls). Stop and report the best result.", tc.Name, limit)
+	}
+	if target := artifactTarget(tc); target != "" && a.MaxAttempts > 0 {
+		if a.artifactAttempts == nil {
+			a.artifactAttempts = map[string]int{}
+		}
+		a.artifactAttempts[target]++
+		if a.artifactAttempts[target] > a.MaxAttempts {
+			return fmt.Sprintf("error: %s has already been attempted %d times for %s. Stop regenerating: keep the best result and report any remaining mismatch.", tc.Name, a.MaxAttempts, target)
+		}
+	}
+	return ""
+}
+
+// artifactSettleNote tells the model that this is its last allowed attempt at
+// an artifact, so it can settle instead of starting another regeneration.
+func (a *Agent) artifactSettleNote(tc llm.ToolCall, content string) string {
+	target := artifactTarget(tc)
+	if target == "" || a.MaxAttempts <= 0 {
+		return content
+	}
+	a.budgetMu.Lock()
+	n := a.artifactAttempts[target]
+	a.budgetMu.Unlock()
+	if n == a.MaxAttempts {
+		return content + fmt.Sprintf("\n\n[attempt %d of %d for %s — if this is close enough, stop and report the best result]", n, a.MaxAttempts, target)
+	}
+	return content
 }
 
 // toolArg returns one argument of a tool call.
@@ -568,6 +817,70 @@ func toolArg(tc llm.ToolCall, key string) string {
 	_ = json.Unmarshal([]byte(tc.Arguments), &m)
 	if v, ok := m[key].(string); ok {
 		return v
+	}
+	return ""
+}
+
+var artifactPathPattern = regexp.MustCompile(`(?i)[\w./~-]+\.(?:mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov|m4v|png|jpe?g|gif|webp|svg|pdf)\b`)
+
+// artifactTarget identifies a media artifact a call is about to produce. It
+// intentionally ignores source files and read-only calls so ordinary edits do
+// not count against the attempt budget.
+func artifactTarget(tc llm.ToolCall) string {
+	switch tc.Name {
+	case "bash":
+		command := toolArg(tc, "command")
+		if command == "" || !tools.MayMutate(command) {
+			return ""
+		}
+		matches := artifactPathPattern.FindAllString(command, -1)
+		if len(matches) > 0 {
+			// The last media path is normally the output; ffmpeg-style
+			// commands put the input first.
+			return matches[len(matches)-1]
+		}
+		if out := documentArtifact(command); out != "" {
+			return out
+		}
+	case "write", "edit":
+		for _, key := range []string{"path", "file_path"} {
+			if path := toolArg(tc, key); artifactPathPattern.MatchString(path) {
+				return path
+			}
+		}
+	case "apply_patch":
+		return artifactPathPattern.FindString(tc.Arguments)
+	}
+	for _, key := range []string{"output", "output_path", "target"} {
+		if path := toolArg(tc, key); artifactPathPattern.MatchString(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+var (
+	texPathPattern = regexp.MustCompile(`(?i)[\w./~-]+\.tex\b`)
+	typPathPattern = regexp.MustCompile(`(?i)[\w./~-]+\.typ\b`)
+)
+
+// documentArtifact infers the PDF a LaTeX/Typst command will write when the
+// command itself does not name the output file.
+func documentArtifact(command string) string {
+	lower := strings.ToLower(command)
+	for _, name := range []string{"pdflatex", "xelatex", "lualatex", "latexmk", "tectonic"} {
+		if strings.Contains(lower, name) {
+			if matches := texPathPattern.FindAllString(command, -1); len(matches) > 0 {
+				src := matches[len(matches)-1]
+				return strings.TrimSuffix(src, filepath.Ext(src)) + ".pdf"
+			}
+		}
+	}
+	if strings.Contains(lower, "typst") && strings.Contains(lower, "compile") {
+		if matches := typPathPattern.FindAllString(command, -1); len(matches) > 0 {
+			src := matches[len(matches)-1]
+			return strings.TrimSuffix(src, filepath.Ext(src)) + ".pdf"
+		}
 	}
 	return ""
 }

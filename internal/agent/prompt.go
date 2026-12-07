@@ -35,7 +35,7 @@ Work in parallel:
 - Give every worker a self-contained brief it can act on alone, and never duplicate their work yourself.
 
 Verification:
-- Before claiming success, run verify kind=auto so the repo's tests, build, typecheck, lint, and format run. Fix failures, never disable a test or hook; report the exact command and result.
+- Before claiming success, run the project's checks once when verification is available; fix failures, never disable a test or hook; report the command and result. Do not re-run checks after a pass.
 - For a static site, use browser assertions; run verify for project checks. Rerun after edits.
 
 Quality bar:

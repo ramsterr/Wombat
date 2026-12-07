@@ -25,8 +25,8 @@ const (
 
 var capabilityTools = map[Capability][]string{
 	CapCore: {
-		"read", "write", "edit", "bash", "glob", "grep", "todowrite",
-		"tool_search", "request_capability",
+		"read", "write", "edit", "apply_patch", "bash", "glob", "grep",
+		"job_output", "job_kill", "todowrite", "tool_search", "request_capability",
 	},
 	CapEdit:     {"apply_patch"},
 	CapWeb:      {"browser", "websearch", "webfetch", "request_more_research"},
@@ -66,7 +66,7 @@ var capabilityCatalog = []CapabilityMatch{
 var capabilityTriggers = map[Capability][]string{
 	CapWeb:      {"http://", "https://", "url", "browser", "page", "website", "web", "screenshot", "fetch", "search", "docs", "latest", "current"},
 	CapSemantic: {"symbol", "definition", "reference", "references", "lsp", "semantic", "where is", "call graph"},
-	CapVerify:   {"verify", "verify site", "typecheck"},
+	CapVerify:   {"run the tests", "test suite", "unit test", "typecheck", "lint", "build fails", "test failures"},
 	CapMedia:    {"image", "logo", "asset", "assets", "icon", "photo", "picture"},
 }
 

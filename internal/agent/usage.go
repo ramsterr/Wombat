@@ -113,6 +113,16 @@ func (a *Agent) Usage() UsageStats {
 	return u
 }
 
+// runTokens is the usage consumed by the current Run, excluding earlier
+// turns in the same session.
+func (a *Agent) runTokens() int {
+	used := a.Usage().Total() - a.runStartTokens
+	if used < 0 {
+		return 0
+	}
+	return used
+}
+
 func (a *Agent) ResetUsage() {
 	a.mu.Lock()
 	a.usage = UsageStats{Started: time.Now()}

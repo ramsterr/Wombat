@@ -8,6 +8,28 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Changed
 
+- **Lean minimal is the default tool profile.** The default now includes
+  apply_patch and background job output/kill but not verification, web, LSP,
+  image search, or orchestration tools. Optional capabilities load through
+  `tool_search` + `request_capability`; orchestration remains an explicit
+  profile/config choice.
+- **Verification pass guard.** `max_verify_calls` (default 2) bounds
+  `verify`/`run_checks` after the last real change. Once a check passes,
+  further checks are refused until the workspace changes; a no-project-checks
+  result also stops the loop.
+- **Artifact inspection guard.** `max_inspect_calls` (default 8) bounds
+  read-only bash/read inspections after a PDF/image/video artifact is produced.
+  A real mutation resets the count, so fixing a failed check still works.
+- **Cost-aware, frontier-oriented compaction.** `compact_at` sets a token
+  ceiling independent of the model window (default 150k), `compact_auto` can disable the
+  automatic pass, and `compact_summary_tokens` raises the handoff beyond the
+  old 2k cap. The summarizer now sees a much less clipped transcript, keeps a
+  durable file trail across the summary, can precompute a background summary,
+  uses a provider `Compactor` when available, and recovers from a context
+  overflow before dropping exchanges. `/compact <focus>` guides the summary.
+  `compact_policy adaptive` is an opt-in bounded policy that moves the
+  threshold with measured input, cache hit rate, growth, and remaining token
+  budget; `fixed` remains the default.
 - **Cache-stable system prompts.** The todo list no longer rides in the
   system prompt, which used to change every step and defeat provider prompt
   caching. Volatile state now travels as a trailing `[Task state]` message,
@@ -29,6 +51,23 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Added
 
+- **PDF/LaTeX artifact detection.** `pdflatex`, `xelatex`, `lualatex`,
+  `latexmk`, `tectonic`, `typst compile`, `weasyprint`, `wkhtmltopdf`,
+  `ps2pdf`, `groff`, and `pandoc -o` are treated as workspace mutations, and
+  the expected `.pdf` output is used for the per-artifact attempt budget.
+- **General run and artifact budgets.** `max_steps` and `token_budget` cap the
+  lead run; `max_attempts` refuses a fourth generation of the same media
+  artifact and tells the model to settle; `max_tool_calls.<tool>` caps a
+  specific tool. This is the general convergence guard against long
+  regenerate-until-perfect loops.
+- **Memory-safe image ingestion.** Every image path (read, browser screenshots,
+  image search, MCP images, and user attachments) now goes through one bounded
+  preparer: header dimension/decoded-byte checks, serialized decode/resize,
+  downscaling, and a payload budget. Large screenshots fall back to the
+  viewport when a full-page capture cannot be decoded safely.
+- **Width-aware TUI tables.** Markdown tables now use the transcript width,
+  wrap cells into multiple lines, keep borders aligned, and fall back to a
+  stacked layout when columns would be too cramped.
 - **Claude Code as a provider.** `wombat setup` now offers `claude-code`, which
   drives the installed `claude` CLI in headless `stream-json` mode through the
   existing Claude Code login, so no API key is needed. Claude Code's built-in

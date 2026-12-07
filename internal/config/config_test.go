@@ -47,8 +47,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Theme != "monokai" {
 		t.Fatalf("default theme = %q, want monokai", cfg.Theme)
 	}
-	if cfg.Version != 5 {
-		t.Fatalf("config version = %d, want 5", cfg.Version)
+	if cfg.ToolProfile != "minimal" {
+		t.Fatalf("tool profile = %q, want minimal", cfg.ToolProfile)
+	}
+	if cfg.Version != 6 {
+		t.Fatalf("config version = %d, want 6", cfg.Version)
 	}
 }
 
@@ -87,8 +90,11 @@ func TestOldConfigTurnsOffMouse(t *testing.T) {
 	if cfg.Theme != "monokai" {
 		t.Errorf("migrated theme = %q, want monokai", cfg.Theme)
 	}
-	if cfg.Version != 5 {
-		t.Errorf("migrated version = %d, want 5", cfg.Version)
+	if cfg.Version != 6 {
+		t.Errorf("migrated version = %d, want 6", cfg.Version)
+	}
+	if cfg.ToolProfile != "minimal" {
+		t.Errorf("migrated tool profile = %q, want minimal", cfg.ToolProfile)
 	}
 }
 
@@ -260,5 +266,85 @@ func TestDisabledActiveProviderIsRejected(t *testing.T) {
 	cfg.Providers["claude-code"].Disabled = false
 	if _, _, err := cfg.Active(); err != nil {
 		t.Fatalf("enabled provider should load: %v", err)
+	}
+}
+
+func TestCompactionAndBudgetDefaults(t *testing.T) {
+	cfg := Defaults()
+	if cfg.CompactAuto == nil || !*cfg.CompactAuto {
+		t.Fatal("auto-compaction should default on")
+	}
+	if cfg.CompactSummaryTokens != 8192 {
+		t.Fatalf("summary tokens = %d", cfg.CompactSummaryTokens)
+	}
+	if cfg.CompactAt != DefaultCompactAt {
+		t.Fatalf("compact_at = %d", cfg.CompactAt)
+	}
+	if cfg.CompactPolicy != "fixed" {
+		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
+	}
+	if cfg.MaxAttempts != 3 {
+		t.Fatalf("max attempts = %d", cfg.MaxAttempts)
+	}
+	if cfg.MaxVerifyCalls != 2 {
+		t.Fatalf("max verify calls = %d", cfg.MaxVerifyCalls)
+	}
+	if cfg.MaxInspectCalls != 8 {
+		t.Fatalf("max inspect calls = %d", cfg.MaxInspectCalls)
+	}
+}
+
+func TestCompactionAndBudgetKeysLoad(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WOMBAT_HOME", home)
+	t.Setenv("WOMBAT_CONFIG", "")
+	raw := `{
+		"version":5,"provider":"openai","model":"gpt-5",
+		"compact_at":150000,"compact_auto":false,"compact_policy":"adaptive","compact_summary_tokens":4096,"compact_model":"cheap-model",
+		"max_steps":20,"token_budget":500000,"max_attempts":2,
+		"max_tool_calls":{"bash":5}
+	}`
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CompactAt != 150000 || cfg.CompactAuto == nil || *cfg.CompactAuto {
+		t.Fatalf("compaction = %d auto=%v", cfg.CompactAt, cfg.CompactAuto)
+	}
+	if cfg.CompactPolicy != "adaptive" {
+		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
+	}
+	if cfg.CompactModel != "cheap-model" {
+		t.Fatalf("compact model = %q", cfg.CompactModel)
+	}
+	if cfg.CompactSummaryTokens != 4096 || cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
+		t.Fatalf("budgets = %+v", cfg)
+	}
+	if cfg.MaxToolCalls["bash"] != 5 {
+		t.Fatalf("max_tool_calls = %+v", cfg.MaxToolCalls)
+	}
+}
+
+func TestZeroGuardValuesRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WOMBAT_HOME", home)
+	t.Setenv("WOMBAT_CONFIG", "")
+	cfg := Defaults()
+	cfg.CompactAt = 0
+	cfg.MaxAttempts = 0
+	cfg.MaxVerifyCalls = 0
+	cfg.MaxInspectCalls = 0
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CompactAt != 0 || loaded.MaxAttempts != 0 || loaded.MaxVerifyCalls != 0 || loaded.MaxInspectCalls != 0 {
+		t.Fatalf("zero guards did not round-trip: %+v", loaded)
 	}
 }

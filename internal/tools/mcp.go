@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	wombatmcp "github.com/ramsterr/Wombat/internal/mcp"
+	"github.com/ramsterr/Wombat/internal/media"
 )
 
 // MCPTool adapts one Model Context Protocol tool to Wombat's Tool interface.
@@ -137,16 +139,31 @@ func formatMCPResult(result *sdk.CallToolResult, env *Env, server, tool string) 
 		case *sdk.ImageContent:
 			images++
 			name := fmt.Sprintf("%s-%s-%d", server, tool, images)
+			attached := false
+			mime := content.MIMEType
 			if env != nil {
-				env.AddMedia(Media{
-					Data: content.Data,
-					Size: int64(len(content.Data)),
-					MIME: content.MIMEType,
-					Name: name,
-				})
+				prepared, perr := media.PrepareBytes(imageOptions(env), content.Data, content.MIMEType, name)
+				switch {
+				case perr == nil:
+					mime = prepared.MIME
+					env.AddMedia(Media{Data: prepared.Data, Size: prepared.Size, MIME: prepared.MIME, Name: name, Note: prepared.Note})
+					attached = true
+				case len(content.Data) <= media.DefaultMaxPayload &&
+					strings.HasPrefix(strings.ToLower(content.MIMEType), "image/") &&
+					!errors.Is(perr, media.ErrDecodeTooLarge) &&
+					!errors.Is(perr, media.ErrSourceTooLarge):
+					// Small images a server hands us in a format we cannot
+					// inspect still pass through; larger unknowns do not.
+					env.AddMedia(Media{Data: content.Data, Size: int64(len(content.Data)), MIME: content.MIMEType, Name: name})
+					attached = true
+				}
 			}
-			if content.MIMEType != "" {
-				parts = append(parts, fmt.Sprintf("[image attached: %s (%s)]", name, content.MIMEType))
+			if !attached {
+				parts = append(parts, fmt.Sprintf("[image omitted: %s (%s, %d bytes) could not be prepared safely]", name, content.MIMEType, len(content.Data)))
+				continue
+			}
+			if mime != "" {
+				parts = append(parts, fmt.Sprintf("[image attached: %s (%s)]", name, mime))
 			} else {
 				parts = append(parts, fmt.Sprintf("[image attached: %s]", name))
 			}

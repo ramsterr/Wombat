@@ -321,6 +321,7 @@ function AssistantView(props: {
   entry: Extract<Entry, { kind: "assistant" }>
   colors: () => ReturnType<typeof themeColors>
   thinking: boolean
+  width?: number
 }) {
   const hasText = () => props.entry.text.trim().length > 0
   return (
@@ -351,7 +352,7 @@ function AssistantView(props: {
         </box>
       </Show>
       <Show when={hasText()}>
-        <Markdown text={props.entry.text} colors={props.colors()} streaming={props.entry.streaming} />
+        <Markdown text={props.entry.text} colors={props.colors()} streaming={props.entry.streaming} width={props.width} />
       </Show>
       <Show when={!hasText() && props.entry.streaming}>
         <box flexDirection="row" gap={1}>
@@ -901,6 +902,7 @@ export function App() {
   })
   const promptWidth = createMemo(() => Math.max(24, dims().width - 4))
   const transcriptWidth = createMemo(() => Math.max(24, Math.min(dims().width - 4, 128)))
+  const markdownWidth = createMemo(() => Math.max(16, transcriptWidth() - 1))
   const isStreaming = () => state.streaming
   const hasEntries = () => entries.list.length > 0
   const home = () => !hasEntries() && !permission() && !question() && !overlay()
@@ -1909,7 +1911,9 @@ export function App() {
     }
     if (key.ctrl && key.name === "e") {
       key.preventDefault()
-      const tools = entries.list.filter((entry) => entry.kind === "tool" && entry.result.trim())
+      const tools = entries.list.filter(
+        (entry): entry is Extract<Entry, { kind: "tool" }> => entry.kind === "tool" && entry.result.trim().length > 0,
+      )
       if (tools.length > 0) {
         const expand = tools.some((entry) => !entry.expanded)
         setEntries(
@@ -2099,7 +2103,7 @@ export function App() {
                 <For each={entries.list}>
                   {(entry) => {
                     if (entry.kind === "user") return <UserMessage entry={entry} colors={colors} />
-                    if (entry.kind === "assistant") return <AssistantView entry={entry} colors={colors} thinking={state.thinking} />
+                    if (entry.kind === "assistant") return <AssistantView entry={entry} colors={colors} thinking={state.thinking} width={markdownWidth()} />
                     if (entry.kind === "tool") return <ToolView entry={entry} colors={colors} />
                     return <NoteView entry={entry} colors={colors} />
                   }}

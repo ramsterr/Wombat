@@ -40,6 +40,7 @@ const (
 	DefaultWriterMaxSteps        = 40
 	DefaultWriterTokenBudget     = 0
 	DefaultTurnWriterTokenBudget = 0
+	DefaultCompactAt             = 150000
 )
 
 type Config struct {
@@ -74,6 +75,19 @@ type Config struct {
 	Capabilities          map[string]string     `json:"capabilities,omitempty"`
 	ResearchMode          string                `json:"research_mode,omitempty"`
 	Reasoning             string                `json:"reasoning,omitempty"`
+	CompactAt             int                   `json:"compact_at"`
+	CompactModel          string                `json:"compact_model,omitempty"`
+	CompactAuto           *bool                 `json:"compact_auto,omitempty"`
+	CompactPolicy         string                `json:"compact_policy,omitempty"`
+	CompactSummaryTokens  int                   `json:"compact_summary_tokens,omitempty"`
+	CompactBackground     bool                  `json:"compact_background,omitempty"`
+	CompactNative         bool                  `json:"compact_native,omitempty"`
+	MaxSteps              int                   `json:"max_steps,omitempty"`
+	TokenBudget           int                   `json:"token_budget,omitempty"`
+	MaxAttempts           int                   `json:"max_attempts"`
+	MaxVerifyCalls        int                   `json:"max_verify_calls"`
+	MaxInspectCalls       int                   `json:"max_inspect_calls"`
+	MaxToolCalls          map[string]int        `json:"max_tool_calls,omitempty"`
 	ShowThinking          bool                  `json:"show_thinking"`
 	TrimReasoning         bool                  `json:"trim_reasoning,omitempty"`
 	ParallelAgents        bool                  `json:"parallel_agents"`
@@ -176,8 +190,9 @@ func Path() string {
 }
 
 func Defaults() *Config {
+	compactAuto := true
 	c := &Config{
-		Version:   5,
+		Version:   6,
 		Provider:  "openai",
 		Model:     "",
 		Providers: map[string]*Provider{},
@@ -192,15 +207,23 @@ func Defaults() *Config {
 			"dangerous":      "ask",
 			"sensitive-read": "ask",
 		},
-		MCPServers:         map[string]*MCPServer{},
-		Orchestrator:       true,
-		MaxParallelScouts:  DefaultMaxParallelScouts,
-		MaxParallelAgents:  DefaultMaxParallelAgents,
-		MaxParallelWriters: DefaultMaxParallelWriters,
-		Mode:               "create",
-		ShowThinking:       true,
-		ToolProfile:        "auto",
-		ResearchMode:       "auto",
+		MCPServers:           map[string]*MCPServer{},
+		Orchestrator:         true,
+		MaxParallelScouts:    DefaultMaxParallelScouts,
+		MaxParallelAgents:    DefaultMaxParallelAgents,
+		MaxParallelWriters:   DefaultMaxParallelWriters,
+		Mode:                 "create",
+		CompactAt:            DefaultCompactAt,
+		CompactAuto:          &compactAuto,
+		CompactPolicy:        "fixed",
+		CompactSummaryTokens: 8192,
+		MaxAttempts:          3,
+		MaxVerifyCalls:       2,
+		MaxInspectCalls:      8,
+		MaxToolCalls:         map[string]int{},
+		ShowThinking:         true,
+		ToolProfile:          "minimal",
+		ResearchMode:         "auto",
 		Capabilities: map[string]string{
 			"web":      "auto",
 			"semantic": "off",
@@ -226,6 +249,8 @@ func Defaults() *Config {
 	}
 	return c
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 func Load() (*Config, error) {
 	raw, err := os.ReadFile(Path())
@@ -263,8 +288,16 @@ func Load() (*Config, error) {
 		}
 		c.Version = 5
 	}
+	// Version 6 makes the lean minimal profile the default. Keep an explicit
+	// non-auto choice, but move the old auto default to minimal.
+	if c.Version < 6 {
+		if strings.TrimSpace(c.ToolProfile) == "" || strings.EqualFold(c.ToolProfile, "auto") {
+			c.ToolProfile = "minimal"
+		}
+		c.Version = 6
+	}
 	if c.ToolProfile == "" {
-		c.ToolProfile = "auto"
+		c.ToolProfile = "minimal"
 	}
 	if c.ResearchMode == "" {
 		c.ResearchMode = "auto"
@@ -296,6 +329,18 @@ func Load() (*Config, error) {
 	}
 	if c.MaxParallelAgents <= 0 {
 		c.MaxParallelAgents = DefaultMaxParallelAgents
+	}
+	if c.CompactAuto == nil {
+		c.CompactAuto = boolPtr(true)
+	}
+	if strings.TrimSpace(c.CompactPolicy) == "" {
+		c.CompactPolicy = "fixed"
+	}
+	if c.CompactSummaryTokens <= 0 {
+		c.CompactSummaryTokens = 8192
+	}
+	if c.MaxToolCalls == nil {
+		c.MaxToolCalls = map[string]int{}
 	}
 	if strings.TrimSpace(c.Mode) == "" {
 		c.Mode = "create"

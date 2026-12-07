@@ -1,7 +1,10 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"hash/crc32"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +117,43 @@ func TestMCPWorkerEligibility(t *testing.T) {
 	optedIn := &MCPTool{class: "mcp", workers: true}
 	if !WorkerEligible(optedIn) {
 		t.Fatal("--workers should expose an MCP tool")
+	}
+}
+
+func hugePNGHeader(w, h int) []byte {
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(w))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(h))
+	ihdr[8] = 8
+	ihdr[9] = 2
+	var buf bytes.Buffer
+	buf.WriteString("\x89PNG\r\n\x1a\n")
+	_ = binary.Write(&buf, binary.BigEndian, uint32(len(ihdr)))
+	buf.WriteString("IHDR")
+	buf.Write(ihdr)
+	crc := crc32.NewIEEE()
+	_, _ = crc.Write([]byte("IHDR"))
+	_, _ = crc.Write(ihdr)
+	_ = binary.Write(&buf, binary.BigEndian, crc.Sum32())
+	buf.WriteString("\x00\x00\x00\x00IEND\xaeB`\x82")
+	return buf.Bytes()
+}
+
+func TestMCPImageDecodeLimitIsNotBypassed(t *testing.T) {
+	var attached []Media
+	env := &Env{}
+	env.SetMediaSink(&attached)
+	result := &sdk.CallToolResult{Content: []sdk.Content{
+		&sdk.ImageContent{Data: hugePNGHeader(20000, 20000), MIMEType: "image/png"},
+	}}
+	out, err := formatMCPResult(result, env, "srv", "shot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attached) != 0 {
+		t.Fatalf("an image that exceeds the decode budget was attached raw: %d", len(attached))
+	}
+	if !strings.Contains(out, "image omitted") {
+		t.Fatalf("out = %q", out)
 	}
 }

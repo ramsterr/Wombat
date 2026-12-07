@@ -483,6 +483,9 @@ func (b *bridge) ensureAgent() error {
 		OnCompact: func(kind string, before, after int) {
 			b.note(fmt.Sprintf("%s compaction: %s → %s tokens", kind, humanTokens(before), humanTokens(after)), false)
 		},
+		OnCompactError: func(kind string, err error) {
+			b.note(fmt.Sprintf("compaction failed: %v", err), true)
+		},
 		OnReset: func() {
 			b.send(map[string]any{"type": "assistant_reset"})
 		},

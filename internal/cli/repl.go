@@ -125,6 +125,14 @@ func (r *renderer) hooks() agent.Hooks {
 					kind, humanTokens(before), humanTokens(after))))
 			})
 		},
+		OnCompactError: func(kind string, err error) {
+			locked(func() {
+				if r.quiet {
+					return
+				}
+				fmt.Fprintf(os.Stderr, "%s\n", red("compaction failed: "+err.Error()))
+			})
+		},
 	}
 }
 
@@ -402,7 +410,7 @@ func handleCommand(line string, cfg *config.Config, ag *agent.Agent, sess *sessi
 	case "/compact":
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
-		if err := ag.CompactNow(ctx); err != nil {
+		if err := ag.CompactNowFocus(ctx, arg); err != nil {
 			return false, nil, nil, err
 		}
 	case "/cost":

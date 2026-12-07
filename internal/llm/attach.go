@@ -2,11 +2,14 @@ package llm
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ramsterr/Wombat/internal/media"
 )
 
 // MaxAttachmentBytes caps a single uploaded file. Provider request limits are
@@ -136,13 +139,31 @@ func NewAttachment(path string) (Attachment, error) {
 		return Attachment{}, fmt.Errorf("%s is %s (max %s)", filepath.Base(p), HumanSize(st.Size()), HumanSize(MaxAttachmentBytes))
 	}
 	mime := MIMEForPath(p)
-	return Attachment{
+	a := Attachment{
 		Kind: KindFor(mime, p),
 		MIME: mime,
 		Name: filepath.Base(p),
 		Path: p,
 		Size: st.Size(),
-	}, nil
+	}
+	if a.Kind == "image" {
+		// Route user attachments through the same bounded preparation as
+		// tool images, so a camera photo does not arrive at the provider at
+		// full resolution. A file whose format cannot be inspected still
+		// attaches exactly as before, but an image known to be too large to
+		// decode safely is refused with a clear error instead of attaching.
+		prepared, err := media.PreparePath(media.Options{}, p, mime)
+		if err == nil {
+			if prepared.Changed {
+				a.Path = prepared.Path
+				a.Size = prepared.Size
+			}
+			a.MIME = prepared.MIME
+		} else if errors.Is(err, media.ErrDecodeTooLarge) || errors.Is(err, media.ErrSourceTooLarge) {
+			return Attachment{}, err
+		}
+	}
+	return a, nil
 }
 
 func LoadAttachment(a Attachment) ([]byte, error) {
