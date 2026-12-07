@@ -155,6 +155,7 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 	if profile == "" {
 		profile = cfg.ToolProfile
 	}
+	profile = strings.ToLower(strings.TrimSpace(profile))
 	caps := tools.ResolveCapabilities(profile, opts.task, cfg.Capabilities, cfg.Orchestrator)
 	interactive := p != nil && p.tty && os.Getenv("WOMBAT_HEADLESS") != "1"
 	keepMCP := strings.ToLower(strings.TrimSpace(cfg.Capabilities["mcp"])) != "off"

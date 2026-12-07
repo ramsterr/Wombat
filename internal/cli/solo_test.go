@@ -49,3 +49,28 @@ func TestBuildAgentSoloProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAgentNormalizesSoloProfile(t *testing.T) {
+	t.Setenv("WOMBAT_HOME", t.TempDir())
+	cfg := config.Defaults()
+	cfg.Provider = "ollama"
+	cfg.Model = "llama3"
+	cfg.Checkpoints = false
+	cfg.Orchestrator = false
+	dir := t.TempDir()
+	sess, err := session.Create(dir, "ollama", "llama3", "solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := buildAgent(cfg, runOpts{profile: " SOLO "}, sess, newPrompter(false, false, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ag.Env.CloseMCP()
+	if !ag.Solo || !ag.TrimReasoning {
+		t.Fatalf("mixed-case solo profile: Solo=%v TrimReasoning=%v", ag.Solo, ag.TrimReasoning)
+	}
+	if len(ag.Tools) != 4 {
+		t.Fatalf("tools = %d, want 4", len(ag.Tools))
+	}
+}
