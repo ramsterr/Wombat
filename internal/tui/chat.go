@@ -1928,10 +1928,7 @@ func (c *chat) command(line string) tea.Cmd {
 			c.note("power: "+val+" — "+powerDescription(val), false)
 			return nil
 		}
-		before := c.powerLabel()
-		c.power = val
-		if err := c.rebuild(false); err != nil {
-			c.power = before
+		if err := c.applyPower(val, c.rebuild); err != nil {
 			c.note("could not switch power: "+err.Error(), true)
 			return nil
 		}
@@ -2506,6 +2503,24 @@ func powerDescription(p string) string {
 		return "four tools, one pass, no plan or subagents"
 	}
 	return "the default Wombat agent: full tools and your current config"
+}
+
+// applyPower switches the session profile and rebuilds the agent. If the new
+// agent cannot be built, it rebuilds the previous profile so the label and
+// the tools never disagree. A second failure leaves no agent at all, which is
+// safer than silently running the wrong toolset.
+func (c *chat) applyPower(val string, rebuild func(bool) error) error {
+	before := c.powerLabel()
+	c.power = val
+	if err := rebuild(false); err != nil {
+		c.power = before
+		if restoreErr := rebuild(false); restoreErr != nil {
+			c.ag = nil
+			return fmt.Errorf("%v; restoring %s also failed: %w", err, before, restoreErr)
+		}
+		return fmt.Errorf("%v; kept %s", err, before)
+	}
+	return nil
 }
 
 var previewURLPattern = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::[0-9]+)?(?:[/?#][^\s"'<>)]*)?(?:$|[^\w.-])`)

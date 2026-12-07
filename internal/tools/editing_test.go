@@ -377,3 +377,17 @@ func TestEditSingleRejectsOverlappingMatches(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestEditReplaceAllAllowsNonOverlappingMatches(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(path, []byte("aaaa\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	run(t, &Edit{}, env, `{"path":"f.txt","old_string":"aa","new_string":"b","replace_all":true}`)
+	data, _ := os.ReadFile(path)
+	if string(data) != "bb\n" {
+		t.Fatalf("file = %q", data)
+	}
+}

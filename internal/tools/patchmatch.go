@@ -45,8 +45,10 @@ func replaceTextIn(path, content, old, new string, all bool) (string, int, bool,
 	}
 	if strings.Contains(content, old) {
 		count := strings.Count(content, old)
-		if n := overlappingCount(content, old); n != count {
-			return content, n, false, fmt.Errorf("old_string has %d overlapping matches; add more context", n)
+		if !all {
+			if n := overlappingCount(content, old); n != count {
+				return content, n, false, fmt.Errorf("old_string has %d overlapping matches; add more context", n)
+			}
 		}
 		if count > 1 && !all {
 			return content, count, false, fmt.Errorf("old_string matches %d times; add more context or set replace_all", count)
@@ -63,8 +65,10 @@ func replaceTextIn(path, content, old, new string, all bool) (string, int, bool,
 		crlf := strings.ReplaceAll(old, "\n", "\r\n")
 		if strings.Contains(content, crlf) {
 			count := strings.Count(content, crlf)
-			if n := overlappingCount(content, crlf); n != count {
-				return content, n, true, fmt.Errorf("old_string has %d overlapping matches after normalizing line endings; add more context", n)
+			if !all {
+				if n := overlappingCount(content, crlf); n != count {
+					return content, n, true, fmt.Errorf("old_string has %d overlapping matches after normalizing line endings; add more context", n)
+				}
 			}
 			if count > 1 && !all {
 				return content, count, true, fmt.Errorf("old_string matches %d times after normalizing line endings; add more context or set replace_all", count)

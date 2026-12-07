@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/ramsterr/Wombat/internal/agent"
 	"github.com/ramsterr/Wombat/internal/commands"
 	"github.com/ramsterr/Wombat/internal/config"
 	"github.com/ramsterr/Wombat/internal/session"
@@ -209,5 +211,41 @@ func TestPowerPersistsWhenProviderKeyIsMissing(t *testing.T) {
 	}
 	if c.sess.Meta.Power != powerZen {
 		t.Fatalf("session power = %q, want zen", c.sess.Meta.Power)
+	}
+}
+
+func TestApplyPowerRestoresAgentOnFailure(t *testing.T) {
+	c := &chat{power: powerZen}
+	original := &agent.Agent{}
+	c.ag = original
+	err := c.applyPower(powerMax, func(bool) error {
+		if c.powerLabel() == powerMax {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "kept zen") {
+		t.Fatalf("error = %v", err)
+	}
+	if c.powerLabel() != powerZen {
+		t.Fatalf("power = %q, want zen", c.powerLabel())
+	}
+	if c.ag != original {
+		t.Fatal("previous agent was not restored")
+	}
+}
+
+func TestApplyPowerDropsAgentWhenRestoreFails(t *testing.T) {
+	c := &chat{power: powerZen}
+	c.ag = &agent.Agent{}
+	err := c.applyPower(powerMax, func(bool) error { return errors.New("boom") })
+	if err == nil || !strings.Contains(err.Error(), "also failed") {
+		t.Fatalf("error = %v", err)
+	}
+	if c.powerLabel() != powerZen {
+		t.Fatalf("power = %q, want zen", c.powerLabel())
+	}
+	if c.ag != nil {
+		t.Fatal("a failed restore must not leave the wrong agent running")
 	}
 }
