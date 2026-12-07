@@ -82,6 +82,36 @@ func TestCompactAtOneMillionWindow(t *testing.T) {
 	}
 }
 
+func TestSummarizeSingleUserWithToolSteps(t *testing.T) {
+	sess, err := session.Create(t.TempDir(), "summary", "summary", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := &summaryProvider{}
+	a := &Agent{Provider: prov, Model: "summary", Sess: sess, ContextWindow: 200000, CompactSummaryTokens: 4096}
+	_ = sess.Append(llm.Message{Role: "user", Content: "do the whole task"})
+	for i := 0; i < 40; i++ {
+		_ = sess.Append(llm.Message{
+			Role: "assistant", Content: strings.Repeat("a", 3000),
+			ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "grow", Arguments: `{}`}},
+		})
+		_ = sess.Append(llm.Message{Role: "tool", Name: "grow", ToolCallID: fmt.Sprintf("c%d", i), Content: strings.Repeat("t", 3000)})
+	}
+	before := len(sess.Messages)
+	if err := a.summarize(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if prov.calls != 1 {
+		t.Fatalf("summarizer calls = %d, want 1 with a single user turn", prov.calls)
+	}
+	if len(sess.Messages) >= before {
+		t.Fatalf("messages were not reduced: %d -> %d", before, len(sess.Messages))
+	}
+	if !strings.Contains(sess.Messages[0].Content, "[Conversation summary]") {
+		t.Fatalf("first message = %q", sess.Messages[0].Content)
+	}
+}
+
 func TestAdaptiveCompactionPolicy(t *testing.T) {
 	highCache := &Agent{ContextWindow: 1_000_000, CompactAt: 150_000, CompactPolicy: "adaptive"}
 	highCache.recordUsage(llm.Usage{In: 100000, Cached: 90000, Out: 1000})
@@ -177,7 +207,7 @@ func TestCompactModelDefaultsToCurrentModel(t *testing.T) {
 
 func TestCompactBackgroundUsesPreparedSummary(t *testing.T) {
 	a, prov := historyAgent(t, 200000)
-	a.CompactAt = 1000
+	a.CompactAt = 10000
 	a.CompactBackground = true
 	a.maybePrepareSummary(context.Background())
 	deadline := time.Now().Add(5 * time.Second)

@@ -414,7 +414,7 @@ func (a *Agent) summarySplit(msgs []llm.Message) int {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		acc += tokens.Estimate(msgs[i].Content) + 8
 		if acc >= keep {
-			split = i
+			split = i + 1
 			break
 		}
 	}
@@ -427,10 +427,13 @@ func (a *Agent) summarySplit(msgs []llm.Message) int {
 	for split > 0 && msgs[split].Role == "tool" {
 		split--
 	}
-	for split < len(msgs) && msgs[split].Role != "user" {
-		split++
-	}
 	if split <= 0 || split >= len(msgs) {
+		return 0
+	}
+	// The tail may start at a user message or at an assistant turn. A single
+	// long user turn with many tool/assistant steps has no later user
+	// boundary, so requiring one would disable summarization entirely.
+	if msgs[split].Role != "user" && msgs[split].Role != "assistant" {
 		return 0
 	}
 	return split
