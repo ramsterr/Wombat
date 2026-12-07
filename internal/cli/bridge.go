@@ -39,11 +39,13 @@ type bridge struct {
 	cfg *config.Config
 	cwd string
 
-	mu      sync.Mutex
-	sess    *session.Session
-	ag      *agent.Agent
-	prompt  *Prompter
-	mode    mode.Mode
+	mu     sync.Mutex
+	sess   *session.Session
+	ag     *agent.Agent
+	prompt *Prompter
+	mode   mode.Mode
+	// power is the session agent profile: max (current default) or zen (solo).
+	power   string
 	opts    runOpts
 	running bool
 	stop    context.CancelFunc
@@ -159,6 +161,7 @@ func cmdBridge(args []string) error {
 		cfg:          cfg,
 		cwd:          cwd,
 		mode:         m,
+		power:        bridgePowerMax,
 		always:       map[string]bool{},
 		showThinking: cfg.ShowThinking,
 		permWait:     map[string]chan tools.Decision{},
@@ -187,6 +190,9 @@ func cmdBridge(args []string) error {
 			}
 			if s.Meta.Model != "" {
 				b.cfg.Model = s.Meta.Model
+			}
+			if p := normalizeBridgePower(s.Meta.Power); p != "" {
+				b.power = p
 			}
 			b.opts.agents = append([]string(nil), s.Meta.Agents...)
 			b.window = tokens.WindowFor(b.cfg.Provider, b.cfg.ActiveModel())
@@ -284,6 +290,7 @@ func (b *bridge) state() map[string]any {
 		"provider":    provider,
 		"model":       model,
 		"mode":        b.mode.Label(),
+		"power":       bridgePowerLabel(b.power),
 		"cwd":         b.cwd,
 		"branch":      tui.GitBranch(b.cwd),
 		"session":     sessionID,
@@ -429,88 +436,106 @@ func (b *bridge) ensureSession() error {
 }
 
 func (b *bridge) ensureAgent() error {
-	if b.ag != nil {
+	for attempt := 0; attempt < 3; attempt++ {
+		if b.ag != nil {
+			return nil
+		}
+		if err := b.ensureSession(); err != nil {
+			return err
+		}
+		if name := b.missingKey(); name != "" {
+			return fmt.Errorf("no API key configured for %s — run /provider %s", name, name)
+		}
+		b.opts.model = b.sess.Meta.Model
+		b.opts.provider = b.sess.Meta.Provider
+		b.opts.mode = b.mode
+		b.opts.modeSet = true
+		power := b.currentPower()
+		if power == bridgePowerZen {
+			b.opts.profile = "solo"
+		} else {
+			b.opts.profile = b.cfg.ToolProfile
+		}
+		if b.opts.agents == nil {
+			b.opts.agents = append([]string(nil), b.sess.Meta.Agents...)
+		}
+		ag, err := buildAgent(b.cfg, b.opts, b.sess, b.prompt)
+		if err != nil {
+			return err
+		}
+		ag.Hooks = agent.Hooks{
+			OnText: func(s string) {
+				b.send(map[string]any{"type": "text_delta", "text": sanitizeBridge(s)})
+			},
+			OnReasoning: func(s string) {
+				b.send(map[string]any{"type": "reasoning_delta", "text": sanitizeBridge(s)})
+			},
+			OnTool: func(name, detail string) {
+				b.send(map[string]any{"type": "tool_start", "name": name, "detail": sanitizeBridge(detail)})
+				b.maybePreviewFromDetail(name, detail)
+			},
+			OnToolResult: func(name, result string, dur time.Duration) {
+				b.send(map[string]any{
+					"type": "tool_end", "name": name, "result": sanitizeBridge(result),
+					"duration_ms": dur.Milliseconds(), "ok": !strings.HasPrefix(result, "error:"),
+				})
+				b.detectPreview(name, result)
+				b.emitTodos()
+			},
+			OnUsage: func(u llm.Usage, history int) {
+				b.mu.Lock()
+				b.cumIn += u.In
+				b.cumOut += u.Out
+				b.cumCached += u.Cached
+				if history >= 0 {
+					b.history = history
+				}
+				in, out, cached, hist, window := b.cumIn, b.cumOut, b.cumCached, b.history, b.window
+				b.mu.Unlock()
+				b.send(map[string]any{"type": "usage", "in": in, "out": out, "cached": cached, "history": hist, "window": window})
+			},
+			OnCompact: func(kind string, before, after int) {
+				b.note(fmt.Sprintf("%s compaction: %s → %s tokens", kind, humanTokens(before), humanTokens(after)), false)
+			},
+			OnCompactError: func(kind string, err error) {
+				b.note(fmt.Sprintf("compaction failed: %v", err), true)
+			},
+			OnReset: func() {
+				b.send(map[string]any{"type": "assistant_reset"})
+			},
+			OnRetry: func(attempt int, err error, delay time.Duration) {
+				b.send(map[string]any{"type": "retry", "attempt": attempt, "message": err.Error(), "delay_ms": delay.Milliseconds()})
+			},
+		}
+		if ag.Env != nil {
+			prev := ag.Env.OnTodosChanged
+			ag.Env.OnTodosChanged = func(items []todo.Item) {
+				if prev != nil {
+					prev(items)
+				}
+				b.emitTodos()
+			}
+		}
+		b.mu.Lock()
+		if bridgePowerLabel(b.power) != power {
+			b.mu.Unlock()
+			closeBridgeAgent(ag)
+			continue
+		}
+		b.ag = ag
+		b.sess.Meta.Power = power
+		if ag.ContextWindow > 0 {
+			b.window = ag.ContextWindow
+		}
+		b.history = ag.HistoryTokens()
+		b.mu.Unlock()
+		if err := b.sess.Flush(); err != nil {
+			b.note("could not save power: "+err.Error(), true)
+		}
+		b.emitState()
 		return nil
 	}
-	if err := b.ensureSession(); err != nil {
-		return err
-	}
-	if name := b.missingKey(); name != "" {
-		return fmt.Errorf("no API key configured for %s — run /provider %s", name, name)
-	}
-	b.opts.model = b.sess.Meta.Model
-	b.opts.provider = b.sess.Meta.Provider
-	b.opts.mode = b.mode
-	b.opts.modeSet = true
-	if b.opts.agents == nil {
-		b.opts.agents = append([]string(nil), b.sess.Meta.Agents...)
-	}
-	ag, err := buildAgent(b.cfg, b.opts, b.sess, b.prompt)
-	if err != nil {
-		return err
-	}
-	ag.Hooks = agent.Hooks{
-		OnText: func(s string) {
-			b.send(map[string]any{"type": "text_delta", "text": sanitizeBridge(s)})
-		},
-		OnReasoning: func(s string) {
-			b.send(map[string]any{"type": "reasoning_delta", "text": sanitizeBridge(s)})
-		},
-		OnTool: func(name, detail string) {
-			b.send(map[string]any{"type": "tool_start", "name": name, "detail": sanitizeBridge(detail)})
-			b.maybePreviewFromDetail(name, detail)
-		},
-		OnToolResult: func(name, result string, dur time.Duration) {
-			b.send(map[string]any{
-				"type": "tool_end", "name": name, "result": sanitizeBridge(result),
-				"duration_ms": dur.Milliseconds(), "ok": !strings.HasPrefix(result, "error:"),
-			})
-			b.detectPreview(name, result)
-			b.emitTodos()
-		},
-		OnUsage: func(u llm.Usage, history int) {
-			b.mu.Lock()
-			b.cumIn += u.In
-			b.cumOut += u.Out
-			b.cumCached += u.Cached
-			if history >= 0 {
-				b.history = history
-			}
-			in, out, cached, hist, window := b.cumIn, b.cumOut, b.cumCached, b.history, b.window
-			b.mu.Unlock()
-			b.send(map[string]any{"type": "usage", "in": in, "out": out, "cached": cached, "history": hist, "window": window})
-		},
-		OnCompact: func(kind string, before, after int) {
-			b.note(fmt.Sprintf("%s compaction: %s → %s tokens", kind, humanTokens(before), humanTokens(after)), false)
-		},
-		OnCompactError: func(kind string, err error) {
-			b.note(fmt.Sprintf("compaction failed: %v", err), true)
-		},
-		OnReset: func() {
-			b.send(map[string]any{"type": "assistant_reset"})
-		},
-		OnRetry: func(attempt int, err error, delay time.Duration) {
-			b.send(map[string]any{"type": "retry", "attempt": attempt, "message": err.Error(), "delay_ms": delay.Milliseconds()})
-		},
-	}
-	if ag.Env != nil {
-		prev := ag.Env.OnTodosChanged
-		ag.Env.OnTodosChanged = func(items []todo.Item) {
-			if prev != nil {
-				prev(items)
-			}
-			b.emitTodos()
-		}
-	}
-	b.mu.Lock()
-	b.ag = ag
-	if ag.ContextWindow > 0 {
-		b.window = ag.ContextWindow
-	}
-	b.history = ag.HistoryTokens()
-	b.mu.Unlock()
-	b.emitState()
-	return nil
+	return fmt.Errorf("power changed repeatedly while starting the agent; try again")
 }
 
 func (b *bridge) rebuildAgent() error {
@@ -523,6 +548,10 @@ func (b *bridge) closeAgent() {
 	ag := b.ag
 	b.ag = nil
 	b.mu.Unlock()
+	closeBridgeAgent(ag)
+}
+
+func closeBridgeAgent(ag *agent.Agent) {
 	if ag == nil {
 		return
 	}
@@ -832,6 +861,9 @@ func (b *bridge) commandLocked(line string) {
 		b.mu.Unlock()
 		b.note(fmt.Sprintf("auto-approve: %v", auto), false)
 		b.emitState()
+		return
+	case "/power":
+		b.setPower(arg)
 		return
 	case "/mode", "/modes":
 		b.setMode(line)
@@ -1201,6 +1233,10 @@ func (b *bridge) openSession(id string) {
 	b.closeAgent()
 	b.mu.Lock()
 	b.sess = s
+	b.power = bridgePowerMax
+	if p := normalizeBridgePower(s.Meta.Power); p != "" {
+		b.power = p
+	}
 	b.cumIn, b.cumOut, b.cumCached, b.history = 0, 0, 0, 0
 	if s.Meta.Provider != "" {
 		b.cfg.Provider = s.Meta.Provider
@@ -1227,9 +1263,12 @@ func (b *bridge) newSession() {
 	}
 	b.mu.Lock()
 	b.sess = s
+	b.power = bridgePowerMax
+	s.Meta.Power = bridgePowerMax
 	b.cumIn, b.cumOut, b.cumCached, b.history = 0, 0, 0, 0
 	b.opts.agents = nil
 	b.mu.Unlock()
+	_ = s.Flush()
 	b.send(map[string]any{"type": "clear"})
 	b.send(map[string]any{"type": "usage", "in": 0, "out": 0, "cached": 0, "history": 0, "window": b.window})
 	b.emitState()
@@ -1898,4 +1937,111 @@ func saveBridgeReferences(cwd string, refs []bridgeReference) error {
 func bridgeReferenceID(s string) string {
 	sum := sha1.Sum([]byte(s))
 	return fmt.Sprintf("%x", sum[:8])
+}
+
+const (
+	bridgePowerMax = "max"
+	bridgePowerZen = "zen"
+)
+
+// normalizeBridgePower maps the user-facing power aliases onto the two
+// session profiles. Empty means the caller should keep the current profile.
+func normalizeBridgePower(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "zen", "solo", "minimal":
+		return bridgePowerZen
+	case "max", "maximal", "full":
+		return bridgePowerMax
+	}
+	return ""
+}
+
+func bridgePowerLabel(v string) string {
+	if normalizeBridgePower(v) == bridgePowerZen {
+		return bridgePowerZen
+	}
+	return bridgePowerMax
+}
+func (b *bridge) currentPower() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bridgePowerLabel(b.power)
+}
+
+func bridgePowerDescription(v string) string {
+	if bridgePowerLabel(v) == bridgePowerZen {
+		return "four tools, one pass, no plan or subagents"
+	}
+	return "the default Wombat agent: current tools and config"
+}
+
+// setPower switches the bridge's session profile. The label is persisted even
+// when the agent cannot be rebuilt, so a resumed session agrees with the UI.
+func (b *bridge) setPower(arg string) {
+	val := normalizeBridgePower(arg)
+	current := b.currentPower()
+	if strings.TrimSpace(arg) == "" {
+		b.note("power: "+current+" — "+bridgePowerDescription(current)+" · use /power max or /power zen", false)
+		return
+	}
+	if val == "" {
+		b.note("usage: /power max|zen", true)
+		return
+	}
+	if val == current {
+		b.note("power: "+val+" — "+bridgePowerDescription(val), false)
+		return
+	}
+	b.mu.Lock()
+	running := b.running
+	b.mu.Unlock()
+	if running {
+		b.note("stop the current run first (esc)", true)
+		return
+	}
+	b.mu.Lock()
+	b.power = val
+	b.mu.Unlock()
+	if b.sess == nil {
+		if err := b.ensureSession(); err != nil {
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			b.note("could not save power: "+err.Error(), true)
+			b.emitState()
+			return
+		}
+	}
+	if b.sess != nil {
+		b.sess.Meta.Power = val
+		if err := b.sess.Flush(); err != nil {
+			b.sess.Meta.Power = current
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			b.note("could not save power: "+err.Error(), true)
+			b.emitState()
+			return
+		}
+	}
+	if b.ag != nil {
+		if err := b.rebuildAgent(); err != nil {
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			if b.sess != nil {
+				b.sess.Meta.Power = current
+				_ = b.sess.Flush()
+			}
+			if restoreErr := b.rebuildAgent(); restoreErr != nil {
+				b.note("could not switch power: "+err.Error()+"; restoring "+current+" also failed: "+restoreErr.Error(), true)
+			} else {
+				b.note("could not switch power: "+err.Error()+"; kept "+current, true)
+			}
+			b.emitState()
+			return
+		}
+	}
+	b.note("power: "+val+" — "+bridgePowerDescription(val), false)
+	b.emitState()
 }
