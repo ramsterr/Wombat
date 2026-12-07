@@ -141,6 +141,7 @@ Common slash commands:
 
 ```text
 /help          every command
+/power         max or zen: switch the agent profile
 /reference     keep files and links for this project
 /sources       browse the sites and files the session used
 /preview [n]   open a preview; /previews lists them all
@@ -158,6 +159,13 @@ Common slash commands:
 /cost          token and cache usage
 /exit          quit
 ```
+
+`/power max` is the default Wombat agent: the full tool set and your current
+config. `/power zen` is the lean four-tool loop (`read`, `bash`, `edit`,
+`write`) with a short prompt, no plan or todos, no subagents, and no visual
+hand-off. The choice is per session and survives resume. Switching mid-chat
+rebuilds the agent immediately; `/power` is blocked while a run is streaming.
+The footer shows `MAX` or `ZEN`.
 
 Themes ship with the app: `wombat`, `tokyo`, `catppuccin`, `gruvbox`, `nord`,
 `rosepine`, `dracula`, `everforest`, `kanagawa`, `solarized`, `monokai`,
@@ -571,6 +579,21 @@ asset. Wombat's create-mode note now says this; it is the largest call-count
 saving for long creative pipelines.
 
 ### Tool profiles
+
+`solo` is the lean four-tool loop: read, bash, edit, and write. It removes
+todos, capability loading, job tools, the question tool, apply_patch, MCP
+tools, and the visual hand-off. It uses a short system prompt and trims stale
+reasoning by default, so the model carries much less state between turns.
+`edit` accepts several disjoint replacements in one call through `edits[]`.
+
+```sh
+wombat run --profile solo "fix the failing test"
+wombat config set tool_profile solo
+```
+
+Use it for short, well-scoped work where you want economy close to a minimal
+harness. Use `minimal` or a richer profile when you need planning, delegation,
+verification, or the visual review gate.
 
 The default is `minimal`: read, write, edit, apply_patch, bash, glob, grep,
 job output/kill, todowrite, tool search, and capability loading. It does not

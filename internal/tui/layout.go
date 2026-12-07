@@ -174,6 +174,7 @@ func (c *chat) footerMeta() string {
 	}
 	if c.w >= 72 {
 		parts = append(parts, modeBadge(c.modeLabel()))
+		parts = append(parts, modeBadge(c.powerLabel()))
 	}
 	if c.window > 0 && c.w >= 40 {
 		parts = append(parts, contextUsage(c.history, c.window))

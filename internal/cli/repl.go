@@ -161,7 +161,7 @@ func cmdRepl(args []string, resume bool) error {
 	yolo := fs.Bool("yolo", false, "auto-approve tool permissions")
 	cont := fs.Bool("c", false, "continue latest session")
 	quiet := fs.Bool("quiet", false, "suppress tool output")
-	profile := fs.String("profile", "", "tool profile: auto, minimal, coding, web, semantic, git, verify, media, orchestrator, full")
+	profile := fs.String("profile", "", "tool profile: auto, solo, minimal, coding, web, semantic, git, verify, media, orchestrator, full")
 	research := fs.String("research", "", "research mode: auto, off, quick, standard, deep")
 	var agentFlags stringList
 	fs.Var(&agentFlags, "agents", "custom agents to work with (comma-separated, repeatable)")

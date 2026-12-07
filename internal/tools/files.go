@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -263,11 +264,17 @@ func (t *Write) Run(_ context.Context, raw json.RawMessage, env *Env) (string, e
 type Edit struct{}
 
 type editArgs struct {
-	Path       string `json:"path"`
-	FilePath   string `json:"file_path"`
-	OldString  string `json:"old_string"`
-	NewString  string `json:"new_string"`
-	ReplaceAll bool   `json:"replace_all"`
+	Path       string       `json:"path"`
+	FilePath   string       `json:"file_path"`
+	OldString  string       `json:"old_string"`
+	NewString  string       `json:"new_string"`
+	ReplaceAll bool         `json:"replace_all"`
+	Edits      []editChange `json:"edits"`
+}
+
+type editChange struct {
+	OldString string `json:"old_string"`
+	NewString string `json:"new_string"`
 }
 
 func (a *editArgs) normalize() {
@@ -279,7 +286,7 @@ func (a *editArgs) normalize() {
 func (t *Edit) Name() string  { return "edit" }
 func (t *Edit) Class() string { return "edit" }
 func (t *Edit) Description() string {
-	return "Replace text in a file. old_string must be unique unless replace_all is true. Exact matching is tried first, then a line-based match that tolerates CRLF and whitespace differences. The permission prompt shows the diff."
+	return "Replace text in a file. Use old_string/new_string for one change, or edits[] for several disjoint changes in one call. Every old string must be unique in the original file. Single edits try exact matching, then a line-based match that tolerates CRLF and whitespace differences; edits[] uses exact matching with CRLF normalization. The permission prompt shows the diff."
 }
 func (t *Edit) Schema() map[string]any {
 	return obj(map[string]any{
@@ -287,7 +294,68 @@ func (t *Edit) Schema() map[string]any {
 		"old_string":  desc("text to replace, with enough context to be unique"),
 		"new_string":  desc("replacement text"),
 		"replace_all": map[string]any{"type": "boolean", "description": "replace every occurrence"},
-	}, "path", "old_string", "new_string")
+		"edits": map[string]any{
+			"type":        "array",
+			"description": "several disjoint replacements applied to the original file in one call",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"old_string": desc("exact text to replace; must be unique in the original file (CRLF is normalized)"),
+					"new_string": desc("replacement text"),
+				},
+				"required": []string{"old_string", "new_string"},
+			},
+		},
+	}, "path")
+}
+
+// applyMultiEdits applies several exact, disjoint replacements to the
+// original content. Each old string must occur once, and edits may not
+// overlap. CRLF is normalized so a multi-line old string written with LF
+// still matches a Windows-line-ending file.
+func applyMultiEdits(content string, edits []editChange) (string, error) {
+	type span struct {
+		start       int
+		end         int
+		replacement string
+	}
+	spans := make([]span, 0, len(edits))
+	for i, edit := range edits {
+		if edit.OldString == "" {
+			return "", fmt.Errorf("edits[%d].old_string is required", i)
+		}
+		if edit.OldString == edit.NewString {
+			return "", fmt.Errorf("edits[%d] has identical old_string and new_string", i)
+		}
+		old := edit.OldString
+		new := edit.NewString
+		if strings.Contains(content, "\r\n") {
+			if strings.Contains(old, "\n") && !strings.Contains(old, "\r\n") {
+				old = strings.ReplaceAll(old, "\n", "\r\n")
+			}
+			if strings.Contains(new, "\n") && !strings.Contains(new, "\r\n") {
+				new = strings.ReplaceAll(new, "\n", "\r\n")
+			}
+		}
+		count := overlappingCount(content, old)
+		if count != 1 {
+			return "", fmt.Errorf("edits[%d].old_string matches %d times (including overlapping matches); it must be unique in the original file", i, count)
+		}
+		start := strings.Index(content, old)
+		end := start + len(old)
+		for _, other := range spans {
+			if start < other.end && end > other.start {
+				return "", fmt.Errorf("edits[%d] overlaps another edit", i)
+			}
+		}
+		spans = append(spans, span{start: start, end: end, replacement: new})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start > spans[j].start })
+	out := content
+	for _, span := range spans {
+		out = out[:span.start] + span.replacement + out[span.end:]
+	}
+	return out, nil
 }
 
 func (t *Edit) Run(_ context.Context, raw json.RawMessage, env *Env) (string, error) {
@@ -302,8 +370,13 @@ func (t *Edit) Run(_ context.Context, raw json.RawMessage, env *Env) (string, er
 	if strings.TrimSpace(a.Path) == "" {
 		return "", truncatedArgsError("edit", raw, "new_string")
 	}
-	if a.OldString == a.NewString {
-		return "", fmt.Errorf("old_string and new_string are identical")
+	if len(a.Edits) == 0 {
+		if strings.TrimSpace(a.OldString) == "" {
+			return "", fmt.Errorf("old_string or edits is required")
+		}
+		if a.OldString == a.NewString {
+			return "", fmt.Errorf("old_string and new_string are identical")
+		}
 	}
 	if err := env.checkPolicy("edit", a.Path); err != nil {
 		return "", err
@@ -319,7 +392,15 @@ func (t *Edit) Run(_ context.Context, raw json.RawMessage, env *Env) (string, er
 	if err != nil {
 		return "", err
 	}
-	updated, count, fuzzy, err := replaceTextIn(path, string(data), a.OldString, a.NewString, a.ReplaceAll)
+	updated := string(data)
+	count := 0
+	fuzzy := false
+	if len(a.Edits) > 0 {
+		updated, err = applyMultiEdits(string(data), a.Edits)
+		count = len(a.Edits)
+	} else {
+		updated, count, fuzzy, err = replaceTextIn(path, string(data), a.OldString, a.NewString, a.ReplaceAll)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", a.Path, err)
 	}
