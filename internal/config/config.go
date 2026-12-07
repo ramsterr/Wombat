@@ -75,7 +75,8 @@ type Config struct {
 	Capabilities          map[string]string     `json:"capabilities,omitempty"`
 	ResearchMode          string                `json:"research_mode,omitempty"`
 	Reasoning             string                `json:"reasoning,omitempty"`
-	CompactAt             int                   `json:"compact_at,omitempty"`
+	CompactAt             int                   `json:"compact_at"`
+	CompactModel          string                `json:"compact_model,omitempty"`
 	CompactAuto           *bool                 `json:"compact_auto,omitempty"`
 	CompactPolicy         string                `json:"compact_policy,omitempty"`
 	CompactSummaryTokens  int                   `json:"compact_summary_tokens,omitempty"`
@@ -83,9 +84,9 @@ type Config struct {
 	CompactNative         bool                  `json:"compact_native,omitempty"`
 	MaxSteps              int                   `json:"max_steps,omitempty"`
 	TokenBudget           int                   `json:"token_budget,omitempty"`
-	MaxAttempts           int                   `json:"max_attempts,omitempty"`
-	MaxVerifyCalls        int                   `json:"max_verify_calls,omitempty"`
-	MaxInspectCalls       int                   `json:"max_inspect_calls,omitempty"`
+	MaxAttempts           int                   `json:"max_attempts"`
+	MaxVerifyCalls        int                   `json:"max_verify_calls"`
+	MaxInspectCalls       int                   `json:"max_inspect_calls"`
 	MaxToolCalls          map[string]int        `json:"max_tool_calls,omitempty"`
 	ShowThinking          bool                  `json:"show_thinking"`
 	TrimReasoning         bool                  `json:"trim_reasoning,omitempty"`

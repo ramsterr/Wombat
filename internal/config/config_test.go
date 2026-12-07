@@ -300,7 +300,7 @@ func TestCompactionAndBudgetKeysLoad(t *testing.T) {
 	t.Setenv("WOMBAT_CONFIG", "")
 	raw := `{
 		"version":5,"provider":"openai","model":"gpt-5",
-		"compact_at":150000,"compact_auto":false,"compact_policy":"adaptive","compact_summary_tokens":4096,
+		"compact_at":150000,"compact_auto":false,"compact_policy":"adaptive","compact_summary_tokens":4096,"compact_model":"cheap-model",
 		"max_steps":20,"token_budget":500000,"max_attempts":2,
 		"max_tool_calls":{"bash":5}
 	}`
@@ -317,10 +317,34 @@ func TestCompactionAndBudgetKeysLoad(t *testing.T) {
 	if cfg.CompactPolicy != "adaptive" {
 		t.Fatalf("compact policy = %q", cfg.CompactPolicy)
 	}
+	if cfg.CompactModel != "cheap-model" {
+		t.Fatalf("compact model = %q", cfg.CompactModel)
+	}
 	if cfg.CompactSummaryTokens != 4096 || cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
 		t.Fatalf("budgets = %+v", cfg)
 	}
 	if cfg.MaxToolCalls["bash"] != 5 {
 		t.Fatalf("max_tool_calls = %+v", cfg.MaxToolCalls)
+	}
+}
+
+func TestZeroGuardValuesRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WOMBAT_HOME", home)
+	t.Setenv("WOMBAT_CONFIG", "")
+	cfg := Defaults()
+	cfg.CompactAt = 0
+	cfg.MaxAttempts = 0
+	cfg.MaxVerifyCalls = 0
+	cfg.MaxInspectCalls = 0
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CompactAt != 0 || loaded.MaxAttempts != 0 || loaded.MaxVerifyCalls != 0 || loaded.MaxInspectCalls != 0 {
+		t.Fatalf("zero guards did not round-trip: %+v", loaded)
 	}
 }

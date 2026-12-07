@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -147,7 +148,10 @@ func formatMCPResult(result *sdk.CallToolResult, env *Env, server, tool string) 
 					mime = prepared.MIME
 					env.AddMedia(Media{Data: prepared.Data, Size: prepared.Size, MIME: prepared.MIME, Name: name, Note: prepared.Note})
 					attached = true
-				case len(content.Data) <= media.DefaultMaxPayload && strings.HasPrefix(strings.ToLower(content.MIMEType), "image/"):
+				case len(content.Data) <= media.DefaultMaxPayload &&
+					strings.HasPrefix(strings.ToLower(content.MIMEType), "image/") &&
+					!errors.Is(perr, media.ErrDecodeTooLarge) &&
+					!errors.Is(perr, media.ErrSourceTooLarge):
 					// Small images a server hands us in a format we cannot
 					// inspect still pass through; larger unknowns do not.
 					env.AddMedia(Media{Data: content.Data, Size: int64(len(content.Data)), MIME: content.MIMEType, Name: name})

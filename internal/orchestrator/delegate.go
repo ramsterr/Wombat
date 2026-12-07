@@ -537,6 +537,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, a delegateArgs, step *Step
 		MaxSteps:             maxSteps,
 		Compact:              o.lead.Compact && o.lead.ContextWindow > 0,
 		CompactAt:            o.lead.CompactAt,
+		CompactModel:         o.lead.CompactModel,
 		CompactAuto:          o.lead.CompactAuto,
 		CompactPolicy:        o.lead.CompactPolicy,
 		CompactSummaryTokens: o.lead.CompactSummaryTokens,

@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -46,10 +47,14 @@ func encodePNGFile(t *testing.T, dir, name string, img image.Image) string {
 // enough for DecodeConfig, so oversized dimensions can be tested without
 // allocating a huge bitmap.
 func pngHeader(w, h int) []byte {
+	return pngHeaderDepth(w, h, 8)
+}
+
+func pngHeaderDepth(w, h int, depth byte) []byte {
 	ihdr := make([]byte, 13)
 	binary.BigEndian.PutUint32(ihdr[0:4], uint32(w))
 	binary.BigEndian.PutUint32(ihdr[4:8], uint32(h))
-	ihdr[8] = 8
+	ihdr[8] = depth
 	ihdr[9] = 2
 	var buf bytes.Buffer
 	buf.WriteString("\x89PNG\r\n\x1a\n")
@@ -62,6 +67,16 @@ func pngHeader(w, h int) []byte {
 	_ = binary.Write(&buf, binary.BigEndian, crc.Sum32())
 	buf.WriteString("\x00\x00\x00\x00IEND\xaeB`\x82")
 	return buf.Bytes()
+}
+
+func TestPrepareRejectsSixteenBitPNGByDecodedMemory(t *testing.T) {
+	_, err := PrepareBytes(Options{}, pngHeaderDepth(4000, 4000, 16), "image/png", "deep.png")
+	if err == nil {
+		t.Fatal("a 16-bit 4000x4000 PNG should exceed the decode budget")
+	}
+	if !errors.Is(err, ErrDecodeTooLarge) {
+		t.Fatalf("error = %v, want ErrDecodeTooLarge", err)
+	}
 }
 
 func webpHeader(w, h int) []byte {

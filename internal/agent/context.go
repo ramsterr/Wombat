@@ -171,6 +171,10 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 		}
 		return
 	}
+	if a.historyTokens() >= mid {
+		a.Trace.Emit("compact_noop", map[string]any{"kind": "summarize", "tokens": mid})
+		return
+	}
 	a.lastMeasuredInput = 0
 	if a.Hooks.OnCompact != nil {
 		a.Hooks.OnCompact("summarize", mid, a.historyTokens())
@@ -223,7 +227,10 @@ func (a *Agent) adaptiveCompactionTrigger(base int) int {
 		}
 	}
 	if a.TokenBudget > 0 {
-		used := u.Total()
+		used := u.Total() - a.runStartTokens
+		if used < 0 {
+			used = 0
+		}
 		switch {
 		case used*4 >= a.TokenBudget*3:
 			candidate -= base * 40 / 100
@@ -410,19 +417,25 @@ func (a *Agent) pruneToolOutputs() int {
 func (a *Agent) summarySplit(msgs []llm.Message) int {
 	split := len(msgs)
 	acc := 0
+	crossed := false
 	keep := a.keepVerbatimTokens()
 	for i := len(msgs) - 1; i >= 0; i-- {
 		acc += tokens.Estimate(msgs[i].Content) + 8
 		if acc >= keep {
 			split = i + 1
+			crossed = true
 			break
 		}
 	}
 	// If the whole history fits in the verbatim budget there is nothing
-	// older to summarize. This also guards the index below: split can be
-	// len(msgs) after the loop above.
-	if split >= len(msgs) {
+	// older to summarize.
+	if len(msgs) == 0 || !crossed {
 		return 0
+	}
+	if split >= len(msgs) {
+		// The newest message alone exceeds the verbatim budget. Keep it as
+		// the tail and summarize everything before it instead of giving up.
+		split = len(msgs) - 1
 	}
 	for split > 0 && msgs[split].Role == "tool" {
 		split--

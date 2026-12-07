@@ -100,6 +100,9 @@ type Agent struct {
 	// tokenScale calibrates the heuristic token estimate against the
 	// provider's reported input tokens. Zero means not yet calibrated.
 	tokenScale float64
+	// runStartTokens is the cumulative usage when the current run began, so
+	// TokenBudget is per run rather than per session.
+	runStartTokens int
 	// lastMeasuredInput is the provider-reported input count of the previous
 	// request. It is a lower bound for the next compaction check.
 	lastMeasuredInput int
@@ -178,6 +181,7 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		defer a.RunEnd()
 	}
 	a.markStarted()
+	a.runStartTokens = a.Usage().Total()
 	a.visualPending = nil
 	a.visualNudges = 0
 	a.emptyTurns = 0
@@ -269,8 +273,8 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		system += "\n\n" + note
 	}
 	for step := 0; maxSteps <= 0 || step < maxSteps; step++ {
-		if a.TokenBudget > 0 && a.Usage().Total() >= a.TokenBudget {
-			return fmt.Errorf("token budget exhausted after %d tokens (limit %d)", a.Usage().Total(), a.TokenBudget)
+		if a.TokenBudget > 0 && a.runTokens() >= a.TokenBudget {
+			return fmt.Errorf("token budget exhausted after %d tokens (limit %d)", a.runTokens(), a.TokenBudget)
 		}
 		if a.Compact {
 			a.maybePrepareSummary(ctx)

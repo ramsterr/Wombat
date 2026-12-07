@@ -130,11 +130,12 @@ func decodeStats() (active, peak int32) {
 }
 
 type imageInfo struct {
-	format    string
-	mime      string
-	width     int
-	height    int
-	decodable bool
+	format        string
+	mime          string
+	width         int
+	height        int
+	bytesPerPixel int
+	decodable     bool
 }
 
 // PreparePath prepares the image at path. A file that is already small enough
@@ -159,7 +160,7 @@ func PreparePath(opts Options, path, mime string) (Prepared, error) {
 	if !info.decodable {
 		return Prepared{}, fmt.Errorf("%s is a %dx%d %s image, which cannot be downscaled here; convert it to PNG or JPEG and retry: %w", name, info.width, info.height, info.mime, ErrUnsupportedFormat)
 	}
-	if err := opts.checkDecoded(info.width, info.height, name); err != nil {
+	if err := opts.checkDecoded(info, name); err != nil {
 		return Prepared{}, err
 	}
 
@@ -212,7 +213,7 @@ func PrepareBytes(opts Options, data []byte, mime, name string) (Prepared, error
 	if !info.decodable {
 		return Prepared{}, fmt.Errorf("%s is a %dx%d %s image, which cannot be downscaled here; convert it to PNG or JPEG and retry", name, info.width, info.height, info.mime)
 	}
-	if err := opts.checkDecoded(info.width, info.height, name); err != nil {
+	if err := opts.checkDecoded(info, name); err != nil {
 		return Prepared{}, err
 	}
 
@@ -234,12 +235,16 @@ func PrepareBytes(opts Options, data []byte, mime, name string) (Prepared, error
 	}, nil
 }
 
-func (o Options) checkDecoded(width, height int, name string) error {
-	need := int64(width) * int64(height) * 4
+func (o Options) checkDecoded(info imageInfo, name string) error {
+	bpp := info.bytesPerPixel
+	if bpp <= 0 {
+		bpp = 4
+	}
+	need := int64(info.width) * int64(info.height) * int64(bpp)
 	if need <= o.decodedLimit() {
 		return nil
 	}
-	return fmt.Errorf("%s is %dx%d, which needs about %s of memory to decode at once (limit %s); resize it to a smaller image first: %w", name, width, height, HumanBytes(need), HumanBytes(o.decodedLimit()), ErrDecodeTooLarge)
+	return fmt.Errorf("%s is %dx%d, which needs about %s of memory to decode at once (limit %s); resize it to a smaller image first: %w", name, info.width, info.height, HumanBytes(need), HumanBytes(o.decodedLimit()), ErrDecodeTooLarge)
 }
 
 // passThrough reports whether the image can be attached without touching its
@@ -268,7 +273,7 @@ func inspectPath(path, fallbackMIME string) (imageInfo, error) {
 	cfg, format, err := image.DecodeConfig(f)
 	_ = f.Close()
 	if err == nil {
-		return infoFor(format, cfg.Width, cfg.Height, fallbackMIME), nil
+		return infoFor(format, cfg, fallbackMIME), nil
 	}
 	head, err := readHead(path, 64)
 	if err != nil {
@@ -280,7 +285,7 @@ func inspectPath(path, fallbackMIME string) (imageInfo, error) {
 func inspectBytes(data []byte, fallbackMIME string) (imageInfo, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err == nil {
-		return infoFor(format, cfg.Width, cfg.Height, fallbackMIME), nil
+		return infoFor(format, cfg, fallbackMIME), nil
 	}
 	head := data
 	if len(head) > 64 {
@@ -289,12 +294,25 @@ func inspectBytes(data []byte, fallbackMIME string) (imageInfo, error) {
 	return sniff(head, fallbackMIME)
 }
 
-func infoFor(format string, width, height int, fallbackMIME string) imageInfo {
+func infoFor(format string, cfg image.Config, fallbackMIME string) imageInfo {
 	mime := mimeForFormat(format)
 	if mime == "" {
 		mime = normalizeMIME(fallbackMIME)
 	}
-	return imageInfo{format: format, mime: mime, width: width, height: height, decodable: true}
+	return imageInfo{format: format, mime: mime, width: cfg.Width, height: cfg.Height, bytesPerPixel: bytesPerPixel(cfg.ColorModel), decodable: true}
+}
+
+func bytesPerPixel(model color.Model) int {
+	switch model {
+	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
+		return 8
+	case color.GrayModel:
+		return 1
+	}
+	if _, ok := model.(color.Palette); ok {
+		return 1
+	}
+	return 4
 }
 
 func readHead(path string, n int) ([]byte, error) {
@@ -382,7 +400,7 @@ func resizeAndEncode(opts Options, data []byte, info imageInfo, name string) ([]
 		return nil, "", 0, 0, fmt.Errorf("cannot decode %s: %w", info.mime, err)
 	}
 	srcW, srcH := img.Bounds().Dx(), img.Bounds().Dy()
-	if err := opts.checkDecoded(srcW, srcH, name); err != nil {
+	if err := opts.checkDecoded(info, name); err != nil {
 		return nil, "", 0, 0, err
 	}
 	width, height := Fit(srcW, srcH, opts.dim())

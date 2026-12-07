@@ -291,6 +291,21 @@ func TestTokenBudgetStopsRun(t *testing.T) {
 	}
 }
 
+func TestTokenBudgetResetsPerRun(t *testing.T) {
+	a, _, _, _, _ := newTestAgent(t, true)
+	a.Provider = &budgetProvider{}
+	a.TokenBudget = 10
+	if err := a.Run(context.Background(), "first"); err == nil || !strings.Contains(err.Error(), "token budget exhausted") {
+		t.Fatalf("first run error = %v", err)
+	}
+
+	a.Provider = &budgetProvider{}
+	a.TokenBudget = 60
+	if err := a.Run(context.Background(), "second"); err != nil {
+		t.Fatalf("second run should get a fresh budget: %v", err)
+	}
+}
+
 type manyToolsProvider struct {
 	calls int
 	cmds  []string
@@ -399,5 +414,32 @@ func TestBudgetStateResetsPerRun(t *testing.T) {
 	}
 	if err := a.Run(context.Background(), "again"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSummarySplitClampsOversizedNewestMessage(t *testing.T) {
+	sess, err := session.Create(t.TempDir(), "summary", "summary", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := &summaryProvider{}
+	a := &Agent{Provider: prov, Model: "summary", Sess: sess, ContextWindow: 200000, CompactAt: 10000, CompactSummaryTokens: 4096}
+	for i := 0; i < 20; i++ {
+		_ = sess.Append(llm.Message{Role: "user", Content: strings.Repeat("u", 3000)})
+		_ = sess.Append(llm.Message{Role: "assistant", Content: strings.Repeat("a", 3000)})
+	}
+	huge := strings.Repeat("z", 64000)
+	_ = sess.Append(llm.Message{Role: "user", Content: huge})
+	if err := a.summarize(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if prov.calls != 1 {
+		t.Fatalf("summarizer calls = %d", prov.calls)
+	}
+	if !strings.Contains(sess.Messages[0].Content, "[Conversation summary]") {
+		t.Fatalf("first message = %q", sess.Messages[0].Content)
+	}
+	if sess.Messages[len(sess.Messages)-1].Content != huge {
+		t.Fatal("the oversized newest message should stay verbatim as the tail")
 	}
 }
