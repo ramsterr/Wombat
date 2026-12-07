@@ -129,6 +129,17 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 	}
 	a.prepMu.Unlock()
 	if prepared != "" && split > 0 && split <= len(a.Sess.Messages) {
+		tailTokens := 0
+		for _, m := range a.Sess.Messages[split:] {
+			tailTokens += tokens.Estimate(m.Content) + 8
+		}
+		if tailTokens > a.keepVerbatimTokens() {
+			// The prepared summary covered a smaller history; using it now
+			// would leave a tail large enough to trigger another summary.
+			prepared = ""
+		}
+	}
+	if prepared != "" && split > 0 && split <= len(a.Sess.Messages) {
 		newMsgs := []llm.Message{{
 			Role:    "user",
 			Content: "[Conversation summary]\n" + prepared + "\n[End of summary — continue from here.]",
