@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ramsterr/Wombat/internal/agent"
@@ -23,6 +25,10 @@ func bridgePowerTest(t *testing.T) (*bridge, *session.Session) {
 	cwd := t.TempDir()
 	sess, err := session.Create(cwd, "ollama", "llama3", "power")
 	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Meta.Power = bridgePowerMax
+	if err := sess.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	b := &bridge{
@@ -136,5 +142,38 @@ func TestBridgeNewSessionResetsPower(t *testing.T) {
 	}
 	if b.sess.Meta.Power != bridgePowerMax {
 		t.Fatalf("new session meta power = %q", b.sess.Meta.Power)
+	}
+}
+
+func TestBridgePowerBlockedWhileRunning(t *testing.T) {
+	b, sess := bridgePowerTest(t)
+	ag := &agent.Agent{}
+	b.ag = ag
+	b.running = true
+	b.setPower("zen")
+	if b.currentPower() != bridgePowerMax {
+		t.Fatalf("power = %q, want max", b.currentPower())
+	}
+	if b.ag != ag {
+		t.Fatal("a running agent was closed by a power switch")
+	}
+	if sess.Meta.Power != bridgePowerMax {
+		t.Fatalf("session power = %q", sess.Meta.Power)
+	}
+}
+
+func TestBridgePowerRollsBackWhenFlushFails(t *testing.T) {
+	b, sess := bridgePowerTest(t)
+	dir := filepath.Dir(sess.Path())
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	b.setPower("zen")
+	if b.currentPower() != bridgePowerMax {
+		t.Fatalf("power = %q, want max after failed flush", b.currentPower())
+	}
+	if sess.Meta.Power != bridgePowerMax {
+		t.Fatalf("session power = %q, want max", sess.Meta.Power)
 	}
 }

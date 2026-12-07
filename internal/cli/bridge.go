@@ -1991,6 +1991,13 @@ func (b *bridge) setPower(arg string) {
 		return
 	}
 	b.mu.Lock()
+	running := b.running
+	b.mu.Unlock()
+	if running {
+		b.note("stop the current run first (esc)", true)
+		return
+	}
+	b.mu.Lock()
 	b.power = val
 	b.mu.Unlock()
 	if b.sess == nil {
@@ -1998,7 +2005,15 @@ func (b *bridge) setPower(arg string) {
 	}
 	if b.sess != nil {
 		b.sess.Meta.Power = val
-		_ = b.sess.Flush()
+		if err := b.sess.Flush(); err != nil {
+			b.sess.Meta.Power = current
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			b.note("could not save power: "+err.Error(), true)
+			b.emitState()
+			return
+		}
 	}
 	if b.ag != nil {
 		if err := b.rebuildAgent(); err != nil {
