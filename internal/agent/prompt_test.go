@@ -54,3 +54,20 @@ func TestPromptStaysShort(t *testing.T) {
 		t.Errorf("the system prompt is %d characters, want under 4000", n)
 	}
 }
+
+func TestSoloPromptIsLean(t *testing.T) {
+	p := buildSoloSystem("/tmp/project")
+	for _, want := range []string{"solo mode", "four tools", "edits[]", "Do not plan", "Never reveal secrets"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("solo prompt missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Work in parallel", "delegate_many", "task plan", "Quality bar", "Looks good"} {
+		if strings.Contains(p, unwanted) {
+			t.Errorf("solo prompt should not contain %q", unwanted)
+		}
+	}
+	if n := len(p); n > 1600 {
+		t.Errorf("solo prompt is %d characters, want under 1600", n)
+	}
+}

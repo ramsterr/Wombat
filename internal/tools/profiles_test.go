@@ -197,3 +197,52 @@ func TestToolSearchTool(t *testing.T) {
 		t.Fatalf("out = %q", out)
 	}
 }
+
+func TestSoloProfileIsFourTools(t *testing.T) {
+	caps := ResolveCapabilities("solo", "check https://example.com and run the tests", map[string]string{"web": "on"}, true)
+	if len(caps) != 1 || !HasCapability(caps, CapSolo) {
+		t.Fatalf("solo caps = %v, want only CapSolo", caps)
+	}
+	all := RegistryWithQuestion()
+	got := names(FilterTools(all, caps, true, true))
+	if len(got) != 4 {
+		t.Fatalf("solo tools = %v, want exactly 4", got)
+	}
+	for _, want := range []string{"read", "bash", "edit", "write"} {
+		if !got[want] {
+			t.Errorf("solo profile missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"question", "todowrite", "tool_search", "request_capability", "apply_patch", "glob", "grep", "job_output", "job_kill", "verify"} {
+		if got[unwanted] {
+			t.Errorf("solo profile should not include %q", unwanted)
+		}
+	}
+	if note := CapabilityNote(caps); note != "" {
+		t.Fatalf("solo capability note = %q, want empty", note)
+	}
+}
+
+func TestSoloIgnoresMCPAndOrchestrator(t *testing.T) {
+	caps := ResolveCapabilities("solo", "", nil, true)
+	if HasCapability(caps, CapOrchestrate) {
+		t.Fatalf("solo should not orchestrate: %v", caps)
+	}
+	mcp := &fakeMCPTool{}
+	got := names(FilterTools([]Tool{mcp, &Bash{}}, caps, false, true))
+	if got["mcp__test__ping"] {
+		t.Fatalf("solo should not include MCP tools: %v", got)
+	}
+}
+
+type fakeMCPTool struct{}
+
+func (t *fakeMCPTool) Name() string        { return "mcp__test__ping" }
+func (t *fakeMCPTool) Class() string       { return "mcp" }
+func (t *fakeMCPTool) Description() string { return "fake MCP tool" }
+func (t *fakeMCPTool) Schema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{}}
+}
+func (t *fakeMCPTool) Run(context.Context, json.RawMessage, *Env) (string, error) {
+	return "pong", nil
+}

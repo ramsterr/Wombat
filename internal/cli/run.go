@@ -20,7 +20,7 @@ func cmdRun(args []string) error {
 	yolo := fs.Bool("yolo", false, "auto-approve tool permissions")
 	cont := fs.Bool("c", false, "continue latest session")
 	quiet := fs.Bool("quiet", false, "only print assistant text")
-	profile := fs.String("profile", "", "tool profile: auto, minimal, coding, web, semantic, git, verify, media, orchestrator, full")
+	profile := fs.String("profile", "", "tool profile: auto, solo, minimal, coding, web, semantic, git, verify, media, orchestrator, full")
 	research := fs.String("research", "", "research mode: auto, off, quick, standard, deep")
 	var images, files, videos, audios stringList
 	fs.Var(&images, "image", "attach an image (repeatable)")

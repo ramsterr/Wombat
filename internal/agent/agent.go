@@ -60,6 +60,9 @@ type Agent struct {
 	// TrimReasoning drops the reasoning of older turns from the request.
 	// Some gateways require it to be passed back, so it is off by default.
 	TrimReasoning bool
+	// Solo selects the lean four-tool loop: a short system prompt, no plan
+	// state, no visual hand-off, and no capability notes.
+	Solo bool
 	// Reasoning asks the provider to think less or more: off, low, medium,
 	// high, or "" for the provider default.
 	Reasoning string
@@ -247,30 +250,37 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 	calls := map[string]int{}
 	turnRetries := 0
 	baseSystem := buildSystem(a.Env.Dir)
+	if a.Solo {
+		baseSystem = buildSoloSystem(a.Env.Dir)
+	}
 	system := baseSystem
-	modeNote := strings.TrimSpace(a.ModeNote)
-	if modeNote != "" {
-		system += "\n\n" + modeNote
-	}
-	tmpNote := strings.TrimSpace(a.TmpNote)
-	if tmpNote != "" {
-		system += "\n\n" + tmpNote
-	}
+	modeNote := ""
+	tmpNote := ""
 	extra := ""
-	if a.SystemExtra != nil {
-		extra = strings.TrimSpace(a.SystemExtra())
-		if extra != "" {
-			system += "\n\n" + extra
+	if !a.Solo {
+		modeNote = strings.TrimSpace(a.ModeNote)
+		if modeNote != "" {
+			system += "\n\n" + modeNote
 		}
-	}
-	if note := strings.TrimSpace(a.ToolNote); note != "" {
-		system += "\n\n" + note
-	}
-	if note := strings.TrimSpace(a.ResearchNote); note != "" {
-		system += "\n\n" + note
-	}
-	if note := strings.TrimSpace(a.ClarifyNote); note != "" {
-		system += "\n\n" + note
+		tmpNote = strings.TrimSpace(a.TmpNote)
+		if tmpNote != "" {
+			system += "\n\n" + tmpNote
+		}
+		if a.SystemExtra != nil {
+			extra = strings.TrimSpace(a.SystemExtra())
+			if extra != "" {
+				system += "\n\n" + extra
+			}
+		}
+		if note := strings.TrimSpace(a.ToolNote); note != "" {
+			system += "\n\n" + note
+		}
+		if note := strings.TrimSpace(a.ResearchNote); note != "" {
+			system += "\n\n" + note
+		}
+		if note := strings.TrimSpace(a.ClarifyNote); note != "" {
+			system += "\n\n" + note
+		}
 	}
 	for step := 0; maxSteps <= 0 || step < maxSteps; step++ {
 		if a.TokenBudget > 0 && a.runTokens() >= a.TokenBudget {
@@ -412,15 +422,17 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 		}
 		a.emptyTurns = 0
 		if len(res.ToolCalls) == 0 {
-			stop, retry, err := a.finishVisualReview(ctx)
-			if err != nil {
-				return err
-			}
-			if stop {
-				return nil
-			}
-			if retry {
-				continue
+			if !a.Solo {
+				stop, retry, err := a.finishVisualReview(ctx)
+				if err != nil {
+					return err
+				}
+				if stop {
+					return nil
+				}
+				if retry {
+					continue
+				}
 			}
 			return nil
 		}
@@ -936,7 +948,7 @@ func (a *Agent) request(system string, tools []llm.Tool) llm.Request {
 // user message after tool results, so every provider takes this shape.
 func (a *Agent) requestMessagesWithState() []llm.Message {
 	msgs := a.requestMessages()
-	if a.Env == nil {
+	if a.Solo || a.Env == nil {
 		return msgs
 	}
 	if note := strings.TrimSpace(a.Env.TodoNote()); note != "" {

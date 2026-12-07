@@ -13,6 +13,7 @@ type Capability string
 
 const (
 	CapCore        Capability = "core"
+	CapSolo        Capability = "solo"
 	CapEdit        Capability = "edit"
 	CapWeb         Capability = "web"
 	CapSemantic    Capability = "semantic"
@@ -28,6 +29,9 @@ var capabilityTools = map[Capability][]string{
 		"read", "write", "edit", "apply_patch", "bash", "glob", "grep",
 		"job_output", "job_kill", "todowrite", "tool_search", "request_capability",
 	},
+	// CapSolo is the lean four-tool loop: no plan, no capability loader, no
+	// job manager, and no extra editing tool.
+	CapSolo:     {"read", "write", "edit", "bash"},
 	CapEdit:     {"apply_patch"},
 	CapWeb:      {"browser", "websearch", "webfetch", "request_more_research"},
 	CapSemantic: {"lsp"},
@@ -39,6 +43,7 @@ var capabilityTools = map[Capability][]string{
 
 var profileCapabilities = map[string][]Capability{
 	"minimal":      {CapCore},
+	"solo":         {CapSolo},
 	"coding":       {CapCore, CapEdit},
 	"web":          {CapCore, CapEdit, CapWeb},
 	"semantic":     {CapCore, CapEdit, CapSemantic},
@@ -85,6 +90,11 @@ func ResolveCapabilities(profile, prompt string, settings map[string]string, orc
 	caps := append([]Capability(nil), profileCapabilities[profile]...)
 	if len(caps) == 0 {
 		caps = append([]Capability(nil), profileCapabilities["coding"]...)
+	}
+	// Solo is deliberately fixed: optional capabilities and orchestration
+	// would reintroduce the extra tools the profile exists to remove.
+	if profile == "solo" {
+		return []Capability{CapSolo}
 	}
 
 	lower := strings.ToLower(prompt)
@@ -163,6 +173,7 @@ func FilterTools(all []Tool, caps []Capability, interactive, keepMCP bool) []Too
 		}
 	}
 	full := HasCapability(caps, CapFull)
+	solo := HasCapability(caps, CapSolo)
 	var out []Tool
 	for _, t := range all {
 		if t == nil {
@@ -170,13 +181,13 @@ func FilterTools(all []Tool, caps []Capability, interactive, keepMCP bool) []Too
 		}
 		name := strings.ToLower(t.Name())
 		if name == "question" {
-			if interactive {
+			if interactive && !solo {
 				out = append(out, t)
 			}
 			continue
 		}
 		if isMCPTool(t) {
-			if keepMCP {
+			if keepMCP && !solo {
 				out = append(out, t)
 			}
 			continue
@@ -228,7 +239,7 @@ func isOptionalCapability(cap Capability) bool {
 // CapabilityNote is a compact capability index for the system prompt. It lists
 // only capabilities that are not already loaded.
 func CapabilityNote(caps []Capability) string {
-	if HasCapability(caps, CapFull) {
+	if HasCapability(caps, CapFull) || HasCapability(caps, CapSolo) {
 		return ""
 	}
 	var missing []string

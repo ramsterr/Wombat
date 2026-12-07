@@ -286,3 +286,50 @@ func TestReplaceTextTokenSequencePreservesCRLF(t *testing.T) {
 		t.Fatalf("got %q, want %q", updated, want)
 	}
 }
+
+func TestEditMultipleDisjointChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(path, []byte("alpha beta gamma delta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	out := run(t, &Edit{}, env, `{"path":"f.txt","edits":[
+		{"old_string":"alpha","new_string":"ALPHA"},
+		{"old_string":"gamma","new_string":"GAMMA"}
+	]}`)
+	if !strings.Contains(out, "2 replacement(s)") {
+		t.Fatalf("output = %q", out)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "ALPHA beta GAMMA delta\n" {
+		t.Fatalf("file = %q", data)
+	}
+}
+
+func TestEditMultipleRejectsOverlap(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("abcd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	err := runErr(t, &Edit{}, env, `{"path":"f.txt","edits":[
+		{"old_string":"abc","new_string":"x"},
+		{"old_string":"bcd","new_string":"y"}
+	]}`)
+	if !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestEditMultipleRejectsDuplicateOldString(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("x x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	err := runErr(t, &Edit{}, env, `{"path":"f.txt","edits":[{"old_string":"x","new_string":"y"}]}`)
+	if !strings.Contains(err.Error(), "matches 2 times") {
+		t.Fatalf("error = %v", err)
+	}
+}

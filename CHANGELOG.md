@@ -6,6 +6,18 @@ All notable changes to Wombat are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Solo tool profile.** `tool_profile solo` / `wombat run --profile solo` is
+  the lean four-tool loop: read, bash, edit, and write. It removes the todo
+  list, capability loading, job tools, the question tool, apply_patch, MCP
+  tools, and the visual hand-off. It uses a short system prompt and trims
+  stale reasoning by default, so less context is replayed each turn.
+- **Multi-edit in one call.** `edit` now accepts an `edits[]` array of
+  disjoint exact replacements matched against the original file. Several
+  changes cost one model call instead of several. Single
+  `old_string`/`new_string` edits keep the existing fuzzy matching.
+
 ### Changed
 
 - **Lean minimal is the default tool profile.** The default now includes

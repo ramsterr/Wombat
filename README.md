@@ -572,6 +572,21 @@ saving for long creative pipelines.
 
 ### Tool profiles
 
+`solo` is the lean four-tool loop: read, bash, edit, and write. It removes
+todos, capability loading, job tools, the question tool, apply_patch, MCP
+tools, and the visual hand-off. It uses a short system prompt and trims stale
+reasoning by default, so the model carries much less state between turns.
+`edit` accepts several disjoint replacements in one call through `edits[]`.
+
+```sh
+wombat run --profile solo "fix the failing test"
+wombat config set tool_profile solo
+```
+
+Use it for short, well-scoped work where you want economy close to a minimal
+harness. Use `minimal` or a richer profile when you need planning, delegation,
+verification, or the visual review gate.
+
 The default is `minimal`: read, write, edit, apply_patch, bash, glob, grep,
 job output/kill, todowrite, tool search, and capability loading. It does not
 load verification, browser/web, LSP, image search, or orchestration tools.

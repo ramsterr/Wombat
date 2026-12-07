@@ -158,6 +158,9 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 	caps := tools.ResolveCapabilities(profile, opts.task, cfg.Capabilities, cfg.Orchestrator)
 	interactive := p != nil && p.tty && os.Getenv("WOMBAT_HEADLESS") != "1"
 	keepMCP := strings.ToLower(strings.TrimSpace(cfg.Capabilities["mcp"])) != "off"
+	if profile == "solo" {
+		keepMCP = false
+	}
 	allTools = tools.FilterTools(fullTools, caps, interactive, keepMCP)
 	researchMode := opts.research
 	if researchMode == "" {
@@ -213,7 +216,8 @@ func buildAgent(cfg *config.Config, opts runOpts, sess *session.Session, p *Prom
 		ToolNote:             tools.CapabilityNote(caps),
 		ResearchNote:         tools.ResearchNote(researchPolicy),
 		ClarifyNote:          agent.ClarifyNote(opts.task, interactive),
-		TrimReasoning:        cfg.TrimReasoning,
+		TrimReasoning:        cfg.TrimReasoning || profile == "solo",
+		Solo:                 profile == "solo",
 	}
 	if tr, err := trace.Open(strings.TrimSuffix(sess.Path(), ".jsonl") + ".events.jsonl"); err == nil {
 		ag.Trace = tr
