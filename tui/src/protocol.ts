@@ -67,6 +67,7 @@ export type SessionState = {
   provider: string
   model: string
   mode: string
+  power: string
   cwd: string
   branch: string
   session: string

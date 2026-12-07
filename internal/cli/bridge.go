@@ -39,11 +39,13 @@ type bridge struct {
 	cfg *config.Config
 	cwd string
 
-	mu      sync.Mutex
-	sess    *session.Session
-	ag      *agent.Agent
-	prompt  *Prompter
-	mode    mode.Mode
+	mu     sync.Mutex
+	sess   *session.Session
+	ag     *agent.Agent
+	prompt *Prompter
+	mode   mode.Mode
+	// power is the session agent profile: max (current default) or zen (solo).
+	power   string
 	opts    runOpts
 	running bool
 	stop    context.CancelFunc
@@ -159,6 +161,7 @@ func cmdBridge(args []string) error {
 		cfg:          cfg,
 		cwd:          cwd,
 		mode:         m,
+		power:        bridgePowerMax,
 		always:       map[string]bool{},
 		showThinking: cfg.ShowThinking,
 		permWait:     map[string]chan tools.Decision{},
@@ -187,6 +190,9 @@ func cmdBridge(args []string) error {
 			}
 			if s.Meta.Model != "" {
 				b.cfg.Model = s.Meta.Model
+			}
+			if p := normalizeBridgePower(s.Meta.Power); p != "" {
+				b.power = p
 			}
 			b.opts.agents = append([]string(nil), s.Meta.Agents...)
 			b.window = tokens.WindowFor(b.cfg.Provider, b.cfg.ActiveModel())
@@ -284,6 +290,7 @@ func (b *bridge) state() map[string]any {
 		"provider":    provider,
 		"model":       model,
 		"mode":        b.mode.Label(),
+		"power":       bridgePowerLabel(b.power),
 		"cwd":         b.cwd,
 		"branch":      tui.GitBranch(b.cwd),
 		"session":     sessionID,
@@ -442,6 +449,12 @@ func (b *bridge) ensureAgent() error {
 	b.opts.provider = b.sess.Meta.Provider
 	b.opts.mode = b.mode
 	b.opts.modeSet = true
+	power := b.currentPower()
+	if power == bridgePowerZen {
+		b.opts.profile = "solo"
+	} else {
+		b.opts.profile = b.cfg.ToolProfile
+	}
 	if b.opts.agents == nil {
 		b.opts.agents = append([]string(nil), b.sess.Meta.Agents...)
 	}
@@ -504,11 +517,13 @@ func (b *bridge) ensureAgent() error {
 	}
 	b.mu.Lock()
 	b.ag = ag
+	b.sess.Meta.Power = power
 	if ag.ContextWindow > 0 {
 		b.window = ag.ContextWindow
 	}
 	b.history = ag.HistoryTokens()
 	b.mu.Unlock()
+	_ = b.sess.Flush()
 	b.emitState()
 	return nil
 }
@@ -832,6 +847,9 @@ func (b *bridge) commandLocked(line string) {
 		b.mu.Unlock()
 		b.note(fmt.Sprintf("auto-approve: %v", auto), false)
 		b.emitState()
+		return
+	case "/power":
+		b.setPower(arg)
 		return
 	case "/mode", "/modes":
 		b.setMode(line)
@@ -1201,6 +1219,10 @@ func (b *bridge) openSession(id string) {
 	b.closeAgent()
 	b.mu.Lock()
 	b.sess = s
+	b.power = bridgePowerMax
+	if p := normalizeBridgePower(s.Meta.Power); p != "" {
+		b.power = p
+	}
 	b.cumIn, b.cumOut, b.cumCached, b.history = 0, 0, 0, 0
 	if s.Meta.Provider != "" {
 		b.cfg.Provider = s.Meta.Provider
@@ -1220,6 +1242,9 @@ func (b *bridge) openSession(id string) {
 
 func (b *bridge) newSession() {
 	b.closeAgent()
+	b.mu.Lock()
+	b.power = bridgePowerMax
+	b.mu.Unlock()
 	s, err := session.Create(b.cwd, b.cfg.Provider, b.cfg.ActiveModel(), "")
 	if err != nil {
 		b.note("could not create session: "+err.Error(), true)
@@ -1898,4 +1923,89 @@ func saveBridgeReferences(cwd string, refs []bridgeReference) error {
 func bridgeReferenceID(s string) string {
 	sum := sha1.Sum([]byte(s))
 	return fmt.Sprintf("%x", sum[:8])
+}
+
+const (
+	bridgePowerMax = "max"
+	bridgePowerZen = "zen"
+)
+
+// normalizeBridgePower maps the user-facing power aliases onto the two
+// session profiles. Empty means the caller should keep the current profile.
+func normalizeBridgePower(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "zen", "solo", "minimal":
+		return bridgePowerZen
+	case "max", "maximal", "full":
+		return bridgePowerMax
+	}
+	return ""
+}
+
+func bridgePowerLabel(v string) string {
+	if normalizeBridgePower(v) == bridgePowerZen {
+		return bridgePowerZen
+	}
+	return bridgePowerMax
+}
+func (b *bridge) currentPower() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bridgePowerLabel(b.power)
+}
+
+func bridgePowerDescription(v string) string {
+	if bridgePowerLabel(v) == bridgePowerZen {
+		return "four tools, one pass, no plan or subagents"
+	}
+	return "the default Wombat agent: current tools and config"
+}
+
+// setPower switches the bridge's session profile. The label is persisted even
+// when the agent cannot be rebuilt, so a resumed session agrees with the UI.
+func (b *bridge) setPower(arg string) {
+	val := normalizeBridgePower(arg)
+	current := b.currentPower()
+	if strings.TrimSpace(arg) == "" {
+		b.note("power: "+current+" — "+bridgePowerDescription(current)+" · use /power max or /power zen", false)
+		return
+	}
+	if val == "" {
+		b.note("usage: /power max|zen", true)
+		return
+	}
+	if val == current {
+		b.note("power: "+val+" — "+bridgePowerDescription(val), false)
+		return
+	}
+	b.mu.Lock()
+	b.power = val
+	b.mu.Unlock()
+	if b.sess == nil {
+		_ = b.ensureSession()
+	}
+	if b.sess != nil {
+		b.sess.Meta.Power = val
+		_ = b.sess.Flush()
+	}
+	if b.ag != nil {
+		if err := b.rebuildAgent(); err != nil {
+			b.mu.Lock()
+			b.power = current
+			b.mu.Unlock()
+			if b.sess != nil {
+				b.sess.Meta.Power = current
+				_ = b.sess.Flush()
+			}
+			if restoreErr := b.rebuildAgent(); restoreErr != nil {
+				b.note("could not switch power: "+err.Error()+"; restoring "+current+" also failed: "+restoreErr.Error(), true)
+			} else {
+				b.note("could not switch power: "+err.Error()+"; kept "+current, true)
+			}
+			b.emitState()
+			return
+		}
+	}
+	b.note("power: "+val+" — "+bridgePowerDescription(val), false)
+	b.emitState()
 }

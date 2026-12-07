@@ -24,6 +24,13 @@ All notable changes to Wombat are recorded here. The format follows
   per session, survives resume, and shows as `MAX` or `ZEN` in the footer.
   Switching rebuilds the agent and is blocked during a streaming run.
 
+### Fixed
+
+- **`/power` in the opentui bridge.** The command was listed in the palette
+  but the Go bridge returned `unknown command`. It now switches max/zen,
+  persists the choice in session metadata, rebuilds the agent, and reports the
+  profile in bridge state and the footer.
+
 ### Changed
 
 - **Lean minimal is the default tool profile.** The default now includes
