@@ -286,7 +286,7 @@ func (a *editArgs) normalize() {
 func (t *Edit) Name() string  { return "edit" }
 func (t *Edit) Class() string { return "edit" }
 func (t *Edit) Description() string {
-	return "Replace text in a file. Use old_string/new_string for one change, or edits[] for several disjoint changes in one call. Every old string must be unique in the original file. Exact matching is tried first, then a line-based match that tolerates CRLF and whitespace differences. The permission prompt shows the diff."
+	return "Replace text in a file. Use old_string/new_string for one change, or edits[] for several disjoint changes in one call. Every old string must be unique in the original file. Single edits try exact matching, then a line-based match that tolerates CRLF and whitespace differences; edits[] uses exact matching with CRLF normalization. The permission prompt shows the diff."
 }
 func (t *Edit) Schema() map[string]any {
 	return obj(map[string]any{
@@ -300,7 +300,7 @@ func (t *Edit) Schema() map[string]any {
 			"items": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"old_string": desc("exact text to replace; must be unique in the original file"),
+					"old_string": desc("exact text to replace; must be unique in the original file (CRLF is normalized)"),
 					"new_string": desc("replacement text"),
 				},
 				"required": []string{"old_string", "new_string"},
@@ -311,8 +311,8 @@ func (t *Edit) Schema() map[string]any {
 
 // applyMultiEdits applies several exact, disjoint replacements to the
 // original content. Each old string must occur once, and edits may not
-// overlap. Matching against the original is what lets one call change
-// several nearby regions without re-reading the file.
+// overlap. CRLF is normalized so a multi-line old string written with LF
+// still matches a Windows-line-ending file.
 func applyMultiEdits(content string, edits []editChange) (string, error) {
 	type span struct {
 		start       int
@@ -327,18 +327,28 @@ func applyMultiEdits(content string, edits []editChange) (string, error) {
 		if edit.OldString == edit.NewString {
 			return "", fmt.Errorf("edits[%d] has identical old_string and new_string", i)
 		}
-		count := strings.Count(content, edit.OldString)
-		if count != 1 {
-			return "", fmt.Errorf("edits[%d].old_string matches %d times; it must be unique in the original file", i, count)
+		old := edit.OldString
+		new := edit.NewString
+		if strings.Contains(content, "\r\n") {
+			if strings.Contains(old, "\n") && !strings.Contains(old, "\r\n") {
+				old = strings.ReplaceAll(old, "\n", "\r\n")
+			}
+			if strings.Contains(new, "\n") && !strings.Contains(new, "\r\n") {
+				new = strings.ReplaceAll(new, "\n", "\r\n")
+			}
 		}
-		start := strings.Index(content, edit.OldString)
-		end := start + len(edit.OldString)
+		count := overlappingCount(content, old)
+		if count != 1 {
+			return "", fmt.Errorf("edits[%d].old_string matches %d times (including overlapping matches); it must be unique in the original file", i, count)
+		}
+		start := strings.Index(content, old)
+		end := start + len(old)
 		for _, other := range spans {
 			if start < other.end && end > other.start {
 				return "", fmt.Errorf("edits[%d] overlaps another edit", i)
 			}
 		}
-		spans = append(spans, span{start: start, end: end, replacement: edit.NewString})
+		spans = append(spans, span{start: start, end: end, replacement: new})
 	}
 	sort.Slice(spans, func(i, j int) bool { return spans[i].start > spans[j].start })
 	out := content

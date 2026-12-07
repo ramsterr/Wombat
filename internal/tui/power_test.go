@@ -184,3 +184,30 @@ func TestPowerIsFirstPaletteEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestPowerPersistsWhenProviderKeyIsMissing(t *testing.T) {
+	t.Setenv("WOMBAT_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	c := testChat(t)
+	c.cfg.Provider = "openai"
+	c.cfg.Model = "gpt-5"
+	c.cfg.Checkpoints = false
+	c.cfg.Orchestrator = false
+	c.provName = "openai"
+	c.modelName = "gpt-5"
+	sess, err := session.Create(c.opt.Cwd, "openai", "gpt-5", "missing-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sess = sess
+	c.power = powerZen
+	if err := c.rebuild(false); err != nil {
+		t.Fatal(err)
+	}
+	if c.missingKey == "" {
+		t.Fatal("test needs the missing-key early return")
+	}
+	if c.sess.Meta.Power != powerZen {
+		t.Fatalf("session power = %q, want zen", c.sess.Meta.Power)
+	}
+}

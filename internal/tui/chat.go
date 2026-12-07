@@ -565,6 +565,7 @@ func (c *chat) rebuild(reset bool) error {
 		c.history = 0
 		c.sess.Meta.Provider = c.provName
 		c.sess.Meta.Model = c.modelName
+		c.sess.Meta.Power = c.powerLabel()
 		_ = c.sess.Flush()
 		return nil
 	}

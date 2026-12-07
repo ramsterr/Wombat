@@ -20,12 +20,34 @@ func replaceText(content, old, new string, all bool) (string, int, bool, error) 
 // be tokenized with go/scanner. Other files use a small language-agnostic
 // lexer. Both fall back to matching a unique sequence of code tokens when
 // line-oriented matching cannot find an unambiguous answer.
+// overlappingCount counts matches at every offset, including matches that
+// overlap each other. strings.Count only counts non-overlapping matches, so
+// "aa" in "aaa" would otherwise pass the uniqueness guard.
+func overlappingCount(content, sub string) int {
+	if sub == "" {
+		return 0
+	}
+	count := 0
+	for offset := 0; offset <= len(content)-len(sub); {
+		i := strings.Index(content[offset:], sub)
+		if i < 0 {
+			break
+		}
+		count++
+		offset += i + 1
+	}
+	return count
+}
+
 func replaceTextIn(path, content, old, new string, all bool) (string, int, bool, error) {
 	if old == "" {
 		return content, 0, false, fmt.Errorf("old_string is required")
 	}
 	if strings.Contains(content, old) {
 		count := strings.Count(content, old)
+		if n := overlappingCount(content, old); n != count {
+			return content, n, false, fmt.Errorf("old_string has %d overlapping matches; add more context", n)
+		}
 		if count > 1 && !all {
 			return content, count, false, fmt.Errorf("old_string matches %d times; add more context or set replace_all", count)
 		}
@@ -41,6 +63,9 @@ func replaceTextIn(path, content, old, new string, all bool) (string, int, bool,
 		crlf := strings.ReplaceAll(old, "\n", "\r\n")
 		if strings.Contains(content, crlf) {
 			count := strings.Count(content, crlf)
+			if n := overlappingCount(content, crlf); n != count {
+				return content, n, true, fmt.Errorf("old_string has %d overlapping matches after normalizing line endings; add more context", n)
+			}
 			if count > 1 && !all {
 				return content, count, true, fmt.Errorf("old_string matches %d times after normalizing line endings; add more context or set replace_all", count)
 			}

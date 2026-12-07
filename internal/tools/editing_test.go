@@ -333,3 +333,47 @@ func TestEditMultipleRejectsDuplicateOldString(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestEditMultipleNormalizesCRLF(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(path, []byte("alpha\r\nbeta\r\ngamma\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	out := run(t, &Edit{}, env, `{"path":"f.txt","edits":[
+		{"old_string":"alpha\nbeta","new_string":"ALPHA\nBETA"},
+		{"old_string":"gamma","new_string":"GAMMA"}
+	]}`)
+	if !strings.Contains(out, "2 replacement(s)") {
+		t.Fatalf("output = %q", out)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "ALPHA\r\nBETA\r\nGAMMA\r\n" {
+		t.Fatalf("file = %q", data)
+	}
+}
+
+func TestEditMultipleRejectsOverlappingMatches(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("aaa\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	err := runErr(t, &Edit{}, env, `{"path":"f.txt","edits":[{"old_string":"aa","new_string":"b"}]}`)
+	if !strings.Contains(err.Error(), "overlapping") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestEditSingleRejectsOverlappingMatches(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("aaa\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(dir)
+	err := runErr(t, &Edit{}, env, `{"path":"f.txt","old_string":"aa","new_string":"b"}`)
+	if !strings.Contains(err.Error(), "overlapping") {
+		t.Fatalf("error = %v", err)
+	}
+}
