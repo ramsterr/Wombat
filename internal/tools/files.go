@@ -9,14 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ramsterr/Wombat/internal/media"
 )
 
 const maxFileBytes = 8 << 20
 
 type Read struct{}
-
-// maxImageBytes caps an image the agent may look at before it is downscaled.
-const maxImageBytes = 24 << 20
 
 // imageMIME reports whether a path is an image the model can look at.
 func imageMIME(path string) (string, bool) {
@@ -36,26 +35,20 @@ func imageMIME(path string) (string, bool) {
 }
 
 // readImage hands an image to the model so it can look at it, instead of
-// returning the bytes as text. Large images are downscaled first: a camera
-// photo should not cost a quarter of the context window.
+// returning the bytes as text. Every image goes through the shared memory-safe
+// preparation path: large images are downscaled, and images whose decode would
+// not fit on a small machine are refused with a clear error.
 func (t *Read) readImage(env *Env, path, mime string) (string, error) {
-	st, err := os.Stat(path)
+	prepared, err := media.PreparePath(imageOptions(env), path, mime)
 	if err != nil {
 		return "", err
 	}
-	if st.Size() > maxImageBytes {
-		return "", fmt.Errorf("image too large (%d bytes, max %d)", st.Size(), maxImageBytes)
-	}
-	prepared, note, err := prepareImage(env, path, mime)
-	if err != nil {
-		return "", err
-	}
-	env.AddMedia(Media{Path: prepared, MIME: mimeOf(prepared, mime), Name: filepath.Base(path), Note: note})
+	env.AddMedia(Media{Path: prepared.Path, Size: prepared.Size, MIME: prepared.MIME, Name: filepath.Base(path), Note: prepared.Note})
 	extra := ""
-	if note != "" {
-		extra = " " + note + "."
+	if prepared.Note != "" {
+		extra = " " + prepared.Note + "."
 	}
-	return fmt.Sprintf("image: %s (%s, %d bytes). It is attached to this message for you to look at.%s", path, mime, st.Size(), extra), nil
+	return fmt.Sprintf("image: %s (%s, %d bytes). It is attached to this message for you to look at.%s", path, prepared.MIME, prepared.Size, extra), nil
 }
 
 type readArgs struct {

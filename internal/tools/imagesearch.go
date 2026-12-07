@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ramsterr/Wombat/internal/media"
 )
 
 // ImageSearch finds image references with direct download URLs and can save
@@ -149,7 +151,12 @@ func (t *ImageSearch) Run(ctx context.Context, raw json.RawMessage, env *Env) (s
 		}
 		fmt.Fprintf(&b, "\nsaved: %s\n", filepath.ToSlash(filepath.Join(dir, name)))
 		if a.Attach && saved == 0 {
-			env.AddMedia(Media{Path: path, MIME: mimeForExt(ext), Name: name})
+			prepared, perr := media.PreparePath(imageOptions(env), path, mimeForExt(ext))
+			if perr != nil {
+				fmt.Fprintf(&b, "\nnot attached: %s\n", perr)
+			} else {
+				env.AddMedia(Media{Path: prepared.Path, Size: prepared.Size, MIME: prepared.MIME, Name: name, Note: prepared.Note})
+			}
 		}
 		saved++
 	}
