@@ -83,6 +83,13 @@ type Provider interface {
 	ListModels(ctx context.Context) ([]string, error)
 }
 
+// Compactor is implemented by providers that can compact a conversation
+// natively instead of returning a plain summary. The agent falls back to its
+// local summarizer when a provider does not implement it.
+type Compactor interface {
+	Compact(ctx context.Context, req Request) (*Result, error)
+}
+
 var UserAgent = "wombat/dev"
 
 func New(name string, pc *config.Provider, apiKey string) (Provider, error) {

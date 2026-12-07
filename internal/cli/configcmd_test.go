@@ -42,3 +42,40 @@ func TestConfigProviderDisabledSwitch(t *testing.T) {
 		t.Fatalf("provider = %q", cfg.Provider)
 	}
 }
+
+func TestConfigCompactionAndBudgetKeys(t *testing.T) {
+	t.Setenv("WOMBAT_HOME", t.TempDir())
+	t.Setenv("WOMBAT_CONFIG", "")
+
+	for _, args := range [][]string{
+		{"set", "compact_at", "150000"},
+		{"set", "compact_auto", "false"},
+		{"set", "compact_summary_tokens", "4096"},
+		{"set", "compact_background", "true"},
+		{"set", "compact_native", "true"},
+		{"set", "max_steps", "20"},
+		{"set", "token_budget", "500000"},
+		{"set", "max_attempts", "2"},
+		{"set", "max_tool_calls.bash", "5"},
+	} {
+		if err := cmdConfig(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CompactAt != 150000 || cfg.CompactAuto == nil || *cfg.CompactAuto {
+		t.Fatalf("compaction = %d auto=%v", cfg.CompactAt, cfg.CompactAuto)
+	}
+	if cfg.CompactSummaryTokens != 4096 || !cfg.CompactBackground || !cfg.CompactNative {
+		t.Fatalf("compaction config = %+v", cfg)
+	}
+	if cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
+		t.Fatalf("budgets = %+v", cfg)
+	}
+	if cfg.MaxToolCalls["bash"] != 5 {
+		t.Fatalf("max_tool_calls = %+v", cfg.MaxToolCalls)
+	}
+}

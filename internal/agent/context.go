@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -83,6 +84,15 @@ func (a *Agent) keepVerbatimTokens() int {
 	if v > keepVerbatim {
 		v = keepVerbatim
 	}
+	if a.CompactAt > 0 {
+		cap := a.CompactAt / 2
+		if cap < 2000 {
+			cap = 2000
+		}
+		if v > cap {
+			v = cap
+		}
+	}
 	return v
 }
 
@@ -100,13 +110,40 @@ func attachmentTokens(a llm.Attachment) int {
 }
 
 func (a *Agent) maybeCompact(ctx context.Context) {
-	trigger := a.ContextWindow - compactReserve - compactSafety
-	if trigger < 1000 {
-		trigger = a.ContextWindow / 2
+	if a.CompactAuto != nil && !*a.CompactAuto {
+		return
 	}
+	trigger := a.compactionTrigger()
 	before := a.historyTokens()
+	if a.lastMeasuredInput > before {
+		before = a.lastMeasuredInput
+	}
 	if before <= trigger {
 		return
+	}
+	a.prepMu.Lock()
+	prepared, state, split := a.prepSummary, a.prepState, a.prepSplit
+	if prepared != "" {
+		a.prepSummary, a.prepState, a.prepSplit = "", "", 0
+		a.prepGeneration++
+	}
+	a.prepMu.Unlock()
+	if prepared != "" && split > 0 && split <= len(a.Sess.Messages) {
+		newMsgs := []llm.Message{{
+			Role:    "user",
+			Content: "[Conversation summary]\n" + prepared + "\n[End of summary — continue from here.]",
+		}}
+		if state != "" {
+			newMsgs = append(newMsgs, llm.Message{Role: "user", Content: "[Durable state]\n" + state})
+		}
+		newMsgs = append(newMsgs, a.Sess.Messages[split:]...)
+		if err := a.Sess.ReplaceMessages(newMsgs); err == nil {
+			a.lastMeasuredInput = 0
+			if a.Hooks.OnCompact != nil {
+				a.Hooks.OnCompact("summarize", before, a.historyTokens())
+			}
+			return
+		}
 	}
 	reclaimed := a.pruneToolOutputs()
 	if reclaimed > 0 && a.Hooks.OnCompact != nil {
@@ -116,27 +153,92 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 		return
 	}
 	mid := a.historyTokens()
-	if err := a.summarize(ctx); err != nil {
+	if err := a.summarize(ctx, ""); err != nil {
+		a.Trace.Emit("compact_error", map[string]any{"kind": "summarize", "error": err.Error()})
+		if a.Hooks.OnCompactError != nil {
+			a.Hooks.OnCompactError("summarize", err)
+		}
 		return
 	}
+	a.lastMeasuredInput = 0
 	if a.Hooks.OnCompact != nil {
 		a.Hooks.OnCompact("summarize", mid, a.historyTokens())
 	}
 }
 
+func (a *Agent) compactionTrigger() int {
+	trigger := a.ContextWindow - compactReserve - compactSafety
+	if a.CompactAt > 0 && a.CompactAt < trigger {
+		trigger = a.CompactAt
+	}
+	if trigger < 1000 {
+		trigger = a.ContextWindow / 2
+	}
+	return trigger
+}
+
+// maybePrepareSummary starts a background summary before the compaction
+// trigger so the expensive model call is already done when it fires.
+func (a *Agent) maybePrepareSummary(ctx context.Context) {
+	if !a.CompactBackground || a.CompactAt <= 0 {
+		return
+	}
+	if a.CompactAuto != nil && !*a.CompactAuto {
+		return
+	}
+	trigger := a.compactionTrigger()
+	before := a.historyTokens()
+	if a.lastMeasuredInput > before {
+		before = a.lastMeasuredInput
+	}
+	if trigger <= 0 || before < trigger*4/5 {
+		return
+	}
+	a.prepMu.Lock()
+	if a.prepInFlight || a.prepSummary != "" {
+		a.prepMu.Unlock()
+		return
+	}
+	msgs := append([]llm.Message(nil), a.Sess.Messages...)
+	split := a.summarySplit(msgs)
+	if split == 0 {
+		a.prepMu.Unlock()
+		return
+	}
+	a.prepInFlight = true
+	gen := a.prepGeneration
+	a.prepMu.Unlock()
+	go func() {
+		summary, state, err := a.buildSummary(ctx, msgs[:split], "")
+		a.prepMu.Lock()
+		a.prepInFlight = false
+		if err == nil && a.prepGeneration == gen {
+			a.prepSummary, a.prepState, a.prepSplit = summary, state, split
+		}
+		a.prepMu.Unlock()
+	}()
+}
+
 func (a *Agent) CompactNow(ctx context.Context) error {
+	return a.CompactNowFocus(ctx, "")
+}
+
+// CompactNowFocus compacts immediately and passes user guidance to the
+// summarizer. It backs `/compact <focus>`.
+func (a *Agent) CompactNowFocus(ctx context.Context, focus string) error {
 	before := a.historyTokens()
 	a.pruneToolOutputs()
 	if a.historyTokens() < before && a.Hooks.OnCompact != nil {
 		a.Hooks.OnCompact("prune", before, a.historyTokens())
 	}
 	mid := a.historyTokens()
-	if err := a.summarize(ctx); err != nil {
+	if err := a.summarize(ctx, focus); err != nil {
 		if mid < before {
 			return nil
 		}
 		return err
 	}
+	a.lastMeasuredInput = 0
 	if a.Hooks.OnCompact != nil {
 		a.Hooks.OnCompact("summarize", mid, a.historyTokens())
 	}
@@ -208,8 +310,9 @@ func (a *Agent) pruneToolOutputs() int {
 	return reclaim
 }
 
-func (a *Agent) summarize(ctx context.Context) error {
-	msgs := a.Sess.Messages
+// summarySplit returns the first message that should stay verbatim. Zero means
+// there is nothing older to summarize.
+func (a *Agent) summarySplit(msgs []llm.Message) int {
 	split := len(msgs)
 	acc := 0
 	keep := a.keepVerbatimTokens()
@@ -224,7 +327,7 @@ func (a *Agent) summarize(ctx context.Context) error {
 	// older to summarize. This also guards the index below: split can be
 	// len(msgs) after the loop above.
 	if split >= len(msgs) {
-		return nil
+		return 0
 	}
 	for split > 0 && msgs[split].Role == "tool" {
 		split--
@@ -233,38 +336,160 @@ func (a *Agent) summarize(ctx context.Context) error {
 		split++
 	}
 	if split <= 0 || split >= len(msgs) {
-		return nil
+		return 0
 	}
-	transcript := renderTranscript(msgs[:split])
+	return split
+}
+
+func (a *Agent) buildSummary(ctx context.Context, msgs []llm.Message, focus string) (string, string, error) {
+	transcript := renderTranscriptForSummary(msgs, a.ContextWindow)
 	prompt := "Summarize this coding session so a fresh context can continue seamlessly. " +
 		"Be dense and factual. Use exactly these headings, skipping empty ones:\n" +
 		"## Goal\n## User instructions and preferences\n## Codebase discoveries (paths, symbols)\n" +
 		"## Decisions and why\n## Work completed (files touched)\n" +
 		"## Failures (quote the exact failing command and error)\n## Remaining todos\n" +
-		"Output only the summary.\n\n--- transcript ---\n" + transcript
+		"Output only the summary."
+	if strings.TrimSpace(focus) != "" {
+		prompt += "\n\nAdditional focus for the summary:\n" + strings.TrimSpace(focus)
+	}
+	prompt += "\n\n--- transcript ---\n" + transcript
 	model := a.Model
 	if a.CompactModel != "" {
 		model = a.CompactModel
 	}
-	res, err := a.Provider.Chat(ctx, llm.Request{
+	req := llm.Request{
 		Model:     model,
-		MaxTokens: 2048,
+		MaxTokens: a.compactSummaryTokens(),
 		Messages:  []llm.Message{{Role: "user", Content: prompt}},
 		SessionID: a.Sess.ID(),
-	}, nil)
+	}
+	var res *llm.Result
+	var err error
+	if a.CompactNative {
+		if comp, ok := a.Provider.(llm.Compactor); ok {
+			res, err = comp.Compact(ctx, req)
+		} else {
+			res, err = a.Provider.Chat(ctx, req, nil)
+		}
+	} else {
+		res, err = a.Provider.Chat(ctx, req, nil)
+	}
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	summary := strings.TrimSpace(res.Content)
 	if summary == "" {
-		return fmt.Errorf("empty summary")
+		return "", "", fmt.Errorf("empty summary")
+	}
+	return summary, durableState(msgs), nil
+}
+
+func (a *Agent) summarize(ctx context.Context, focus string) error {
+	msgs := a.Sess.Messages
+	split := a.summarySplit(msgs)
+	if split == 0 {
+		return nil
+	}
+	summary, state, err := a.buildSummary(ctx, msgs[:split], focus)
+	if err != nil {
+		return err
 	}
 	summaryMsg := llm.Message{
 		Role:    "user",
 		Content: "[Conversation summary]\n" + summary + "\n[End of summary — continue from here.]",
 	}
-	newMsgs := append([]llm.Message{summaryMsg}, msgs[split:]...)
+	newMsgs := []llm.Message{summaryMsg}
+	if state != "" {
+		newMsgs = append(newMsgs, llm.Message{Role: "user", Content: "[Durable state]\n" + state})
+	}
+	newMsgs = append(newMsgs, msgs[split:]...)
+	a.prepMu.Lock()
+	a.prepSummary, a.prepState, a.prepSplit = "", "", 0
+	a.prepGeneration++
+	a.prepMu.Unlock()
 	return a.Sess.ReplaceMessages(newMsgs)
+}
+
+// compactSummaryTokens is the summary output ceiling. The default is large
+// enough to keep a detailed handoff for a long session.
+func (a *Agent) compactSummaryTokens() int {
+	if a.CompactSummaryTokens > 0 {
+		return a.CompactSummaryTokens
+	}
+	return 8192
+}
+
+// renderTranscriptForSummary is the lossy transcript the summarizer sees. Its
+// clips are much larger than the old summary path, and the total is bounded
+// by the model window so the summary request itself cannot overflow.
+func renderTranscriptForSummary(msgs []llm.Message, window int) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		switch m.Role {
+		case "user":
+			b.WriteString("user: " + clip(m.Content, 4000))
+			for _, at := range m.Attachments {
+				b.WriteString(" [attached " + at.Kind + ": " + at.Name + "]")
+			}
+			b.WriteString("\n")
+		case "assistant":
+			if m.Content != "" {
+				b.WriteString("assistant: " + clip(m.Content, 4000) + "\n")
+			}
+			for _, tc := range m.ToolCalls {
+				b.WriteString("assistant called " + tc.Name + " with " + clip(tc.Arguments, 2000) + "\n")
+			}
+		case "tool":
+			b.WriteString("result(" + m.Name + "): " + clip(m.Content, 4000) + "\n")
+		}
+	}
+	text := b.String()
+	limit := window * 2
+	if limit < 64*1024 {
+		limit = 64 * 1024
+	}
+	if limit > 2_000_000 {
+		limit = 2_000_000
+	}
+	if len(text) > limit {
+		text = "…[earlier transcript omitted]…\n" + text[len(text)-limit:]
+	}
+	return text
+}
+
+// durableState keeps the file trail across compaction. The next request's
+// [Task state] note already carries todos.
+func durableState(msgs []llm.Message) string {
+	seen := map[string]bool{}
+	var files []string
+	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			if path := toolCallPath(tc); path != "" && !seen[path] {
+				seen[path] = true
+				files = append(files, path)
+			}
+		}
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	if len(files) > 16 {
+		files = files[len(files)-16:]
+	}
+	return "Files touched or read before compaction:\n- " + strings.Join(files, "\n- ")
+}
+
+func toolCallPath(tc llm.ToolCall) string {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(tc.Arguments), &m); err != nil {
+		return ""
+	}
+	for _, key := range []string{"path", "file_path", "file"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func renderTranscript(msgs []llm.Message) string {

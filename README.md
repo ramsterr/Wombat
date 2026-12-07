@@ -153,7 +153,7 @@ Common slash commands:
 /attach <path> attach a file
 /theme         open the live theme picker
 /new           new session
-/compact       compact context now
+/compact [focus]  compact context now; optional focus guides the summary
 /status        current provider, model, and directory
 /cost          token and cache usage
 /exit          quit
@@ -522,6 +522,40 @@ wombat config set permissions.mcp:github ask
 Use `--class read` to let delegated scouts use a read-only server; other servers
 stay lead-only unless you pass `--workers`. Local servers run as your user with
 your environment, so only add servers you trust.
+
+### Context and cost control
+
+Wombat compacts in two stages: it masks old tool outputs with re-runnable
+stubs, then summarizes the older history when that is not enough. By default
+the trigger is the model window minus 33k tokens, which is too late for a
+cost-sensitive 1M-token model. Set an explicit ceiling:
+
+```sh
+wombat config set compact_at 150000          # start compacting at 150k
+wombat config set compact_auto false         # manual /compact only
+wombat config set compact_summary_tokens 8192
+wombat config set compact_background true    # precompute at ~80% of compact_at
+wombat config set compact_model gpt-5-mini   # cheaper summary model
+```
+
+`compact_at 0` keeps the model-window trigger. `compact_native true` asks a
+provider that implements native compaction (none do yet) to compact instead of
+the local summarizer. `/compact <focus>` passes guidance such as
+`/compact focus on the audio pace`.
+
+The lead also has general run budgets:
+
+```sh
+wombat config set max_steps 40               # 0 = unlimited
+wombat config set token_budget 500000        # cumulative in+out tokens
+wombat config set max_attempts 3             # per generated media artifact
+wombat config set max_tool_calls.bash 40     # per tool name
+```
+
+`max_attempts` is the general convergence guard: after three attempts at the
+same media output path, the next attempt is refused and the model is told to
+keep the best result. Set it to 0 to disable. `max_tool_calls.<tool>` covers
+tools that regenerate under different paths.
 
 ### Common settings
 

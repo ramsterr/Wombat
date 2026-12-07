@@ -94,7 +94,7 @@ var List = []Command{
 		{Value: "github", Summary: "dark canvas and link blue"},
 	}},
 	{Name: "/new", Group: "Session", Summary: "start a fresh session"},
-	{Name: "/compact", Group: "Context", Summary: "compact the context now"},
+	{Name: "/compact", Group: "Context", Summary: "compact the context now; /compact <focus> guides the summary"},
 	{Name: "/yolo", Group: "Safety", Summary: "toggle auto-approve"},
 	{Name: "/clear", Group: "Session", Summary: "clear the transcript view"},
 	{Name: "/doctor", Group: "System", Summary: "diagnose config and connectivity"},

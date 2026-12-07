@@ -529,15 +529,22 @@ func (o *Orchestrator) runWorker(ctx context.Context, a delegateArgs, step *Step
 	}
 	workerTools := append(append([]tools.Tool{}, baseTools...), &submitReportTool{sink: sink})
 	worker := &agent.Agent{
-		Provider:      o.lead.Provider,
-		Model:         model,
-		Tools:         workerTools,
-		Env:           &env,
-		Sess:          ws,
-		MaxSteps:      maxSteps,
-		Compact:       o.lead.Compact && o.lead.ContextWindow > 0,
-		ContextWindow: o.lead.ContextWindow,
-		NumCtx:        o.lead.NumCtx,
+		Provider:             o.lead.Provider,
+		Model:                model,
+		Tools:                workerTools,
+		Env:                  &env,
+		Sess:                 ws,
+		MaxSteps:             maxSteps,
+		Compact:              o.lead.Compact && o.lead.ContextWindow > 0,
+		CompactAt:            o.lead.CompactAt,
+		CompactAuto:          o.lead.CompactAuto,
+		CompactSummaryTokens: o.lead.CompactSummaryTokens,
+		CompactBackground:    o.lead.CompactBackground,
+		CompactNative:        o.lead.CompactNative,
+		MaxAttempts:          o.lead.MaxAttempts,
+		MaxToolCalls:         o.lead.MaxToolCalls,
+		ContextWindow:        o.lead.ContextWindow,
+		NumCtx:               o.lead.NumCtx,
 		SystemExtra: func() string {
 			return workerSystemPromptAccess(a, step, goal, facts, full)
 		},

@@ -502,6 +502,9 @@ func (c *chat) hooks() agent.Hooks {
 		OnCompact: func(kind string, before, after int) {
 			c.emit(compactMsg{kind: kind, before: before, after: after})
 		},
+		OnCompactError: func(kind string, err error) {
+			c.emit(noteMsg{text: "compaction failed: " + err.Error(), isErr: true})
+		},
 		OnReset: func() { c.emit(resetStreamMsg{}) },
 		OnRetry: func(attempt int, err error, delay time.Duration) {
 			c.emit(retryMsg{attempt: attempt, err: err, delay: delay})
@@ -615,17 +618,26 @@ func (c *chat) rebuild(reset bool) error {
 	}
 	c.agentProblems = agentProblems
 	c.ag = &agent.Agent{
-		Provider:      prov,
-		Model:         c.modelName,
-		Tools:         allTools,
-		Env:           env,
-		Sess:          c.sess,
-		Compact:       true,
-		ContextWindow: tokens.WindowFor(c.provName, c.modelName),
-		NumCtx:        pc.NumCtx,
-		MaxTokens:     tokens.OpenCodeOutputLimitFor(c.provName, c.modelName),
-		Reasoning:     c.cfg.Reasoning,
-		ModeNote:      c.mode.Note(),
+		Provider:             prov,
+		Model:                c.modelName,
+		Tools:                allTools,
+		Env:                  env,
+		Sess:                 c.sess,
+		Compact:              true,
+		CompactAt:            c.cfg.CompactAt,
+		CompactAuto:          c.cfg.CompactAuto,
+		CompactSummaryTokens: c.cfg.CompactSummaryTokens,
+		CompactBackground:    c.cfg.CompactBackground,
+		CompactNative:        c.cfg.CompactNative,
+		MaxSteps:             c.cfg.MaxSteps,
+		TokenBudget:          c.cfg.TokenBudget,
+		MaxAttempts:          c.cfg.MaxAttempts,
+		MaxToolCalls:         c.cfg.MaxToolCalls,
+		ContextWindow:        tokens.WindowFor(c.provName, c.modelName),
+		NumCtx:               pc.NumCtx,
+		MaxTokens:            tokens.OpenCodeOutputLimitFor(c.provName, c.modelName),
+		Reasoning:            c.cfg.Reasoning,
+		ModeNote:             c.mode.Note(),
 	}
 	if tr, err := trace.Open(strings.TrimSuffix(c.sess.Path(), ".jsonl") + ".events.jsonl"); err == nil {
 		c.ag.Trace = tr
@@ -1805,7 +1817,7 @@ func (c *chat) command(line string) tea.Cmd {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 				defer cancel()
-				c.emit(compactDoneMsg{err: ag.CompactNow(ctx)})
+				c.emit(compactDoneMsg{err: ag.CompactNowFocus(ctx, arg)})
 			}()
 			return nil
 		}

@@ -262,3 +262,44 @@ func TestDisabledActiveProviderIsRejected(t *testing.T) {
 		t.Fatalf("enabled provider should load: %v", err)
 	}
 }
+
+func TestCompactionAndBudgetDefaults(t *testing.T) {
+	cfg := Defaults()
+	if cfg.CompactAuto == nil || !*cfg.CompactAuto {
+		t.Fatal("auto-compaction should default on")
+	}
+	if cfg.CompactSummaryTokens != 8192 {
+		t.Fatalf("summary tokens = %d", cfg.CompactSummaryTokens)
+	}
+	if cfg.MaxAttempts != 3 {
+		t.Fatalf("max attempts = %d", cfg.MaxAttempts)
+	}
+}
+
+func TestCompactionAndBudgetKeysLoad(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WOMBAT_HOME", home)
+	t.Setenv("WOMBAT_CONFIG", "")
+	raw := `{
+		"version":5,"provider":"openai","model":"gpt-5",
+		"compact_at":150000,"compact_auto":false,"compact_summary_tokens":4096,
+		"max_steps":20,"token_budget":500000,"max_attempts":2,
+		"max_tool_calls":{"bash":5}
+	}`
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CompactAt != 150000 || cfg.CompactAuto == nil || *cfg.CompactAuto {
+		t.Fatalf("compaction = %d auto=%v", cfg.CompactAt, cfg.CompactAuto)
+	}
+	if cfg.CompactSummaryTokens != 4096 || cfg.MaxSteps != 20 || cfg.TokenBudget != 500000 || cfg.MaxAttempts != 2 {
+		t.Fatalf("budgets = %+v", cfg)
+	}
+	if cfg.MaxToolCalls["bash"] != 5 {
+		t.Fatalf("max_tool_calls = %+v", cfg.MaxToolCalls)
+	}
+}
