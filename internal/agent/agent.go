@@ -113,6 +113,9 @@ type Agent struct {
 	prevMeasuredInput int
 	// compactCurrent is the adaptive threshold, kept stable by hysteresis.
 	compactCurrent int
+	// compactNoopAt is the history size at which a summary reclaimed too
+	// little. While history stays near it, do not pay for another summary.
+	compactNoopAt int
 	// overflowCompacted prevents an overflow retry loop.
 	overflowCompacted bool
 	// prepMu guards the background summary prepared before the trigger.
@@ -191,6 +194,7 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 	a.lastMeasuredInput = 0
 	a.prevMeasuredInput = 0
 	a.compactCurrent = 0
+	a.compactNoopAt = 0
 	a.overflowCompacted = false
 	a.prepMu.Lock()
 	a.prepSummary, a.prepState, a.prepSplit, a.prepInFlight = "", "", 0, false

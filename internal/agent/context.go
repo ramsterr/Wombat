@@ -24,32 +24,49 @@ const (
 	compactSafety   = 13000
 )
 
+// lastAssistantIndex is the newest assistant turn. Reasoning trimming keeps
+// that turn's thinking in the request, so it still counts toward history.
+func lastAssistantIndex(msgs []llm.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			return i
+		}
+	}
+	return -1
+}
+
+// messageHistoryTokens is the one accounting used by both the context report
+// and the compaction split. Counting only content here was the bug that let a
+// reasoning-heavy tail survive a summary and report almost no reduction.
+func (a *Agent) messageHistoryTokens(m llm.Message, index, lastAssistant int) int {
+	total := tokens.Estimate(m.Content) + 6
+	if !a.TrimReasoning || index == lastAssistant {
+		total += tokens.Estimate(m.Reasoning)
+	}
+	for _, at := range m.Attachments {
+		total += attachmentTokens(at)
+	}
+	for _, tc := range m.ToolCalls {
+		total += tokens.Estimate(tc.Name) + tokens.Estimate(tc.Arguments) + 4
+	}
+	return total
+}
+
 func (a *Agent) historyTokens() int {
 	total := 0
-	// Reasoning counts against the context window. When trim_reasoning is on,
-	// only the newest assistant turn keeps it in the request; otherwise every
-	// retained thinking turn counts.
-	last := -1
-	for i := len(a.Sess.Messages) - 1; i >= 0; i-- {
-		if a.Sess.Messages[i].Role == "assistant" {
-			last = i
-			break
-		}
-	}
+	last := lastAssistantIndex(a.Sess.Messages)
 	for i, m := range a.Sess.Messages {
-		reasoning := m.Reasoning
-		if a.TrimReasoning && i != last {
-			reasoning = ""
-		}
-		total += tokens.Estimate(m.Content) + tokens.Estimate(reasoning) + 6
-		for _, at := range m.Attachments {
-			total += attachmentTokens(at)
-		}
-		for _, tc := range m.ToolCalls {
-			total += tokens.Estimate(tc.Name) + tokens.Estimate(tc.Arguments) + 4
-		}
+		total += a.messageHistoryTokens(m, i, last)
 	}
 	return int(float64(total)*a.tokenEstimateScale() + 0.5)
+}
+
+func summaryReclaimFloor(before int) int {
+	floor := before / 20
+	if floor < 1000 {
+		floor = 1000
+	}
+	return floor
 }
 
 // protectToolTokensFor is the verbatim tool-output budget. It scales with
@@ -114,11 +131,17 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 		return
 	}
 	trigger := a.compactionTrigger()
-	before := a.historyTokens()
+	historyBefore := a.historyTokens()
+	before := historyBefore
 	if a.lastMeasuredInput > before {
 		before = a.lastMeasuredInput
 	}
 	if before <= trigger {
+		return
+	}
+	// A previous summary that reclaimed almost nothing should not be paid
+	// for again until the history actually grows.
+	if a.compactNoopAt > 0 && historyBefore <= a.compactNoopAt+1000 {
 		return
 	}
 	a.prepMu.Lock()
@@ -130,8 +153,10 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 	a.prepMu.Unlock()
 	if prepared != "" && split > 0 && split <= len(a.Sess.Messages) {
 		tailTokens := 0
-		for _, m := range a.Sess.Messages[split:] {
-			tailTokens += tokens.Estimate(m.Content) + 8
+		last := lastAssistantIndex(a.Sess.Messages)
+		scale := a.tokenEstimateScale()
+		for i := split; i < len(a.Sess.Messages); i++ {
+			tailTokens += int(float64(a.messageHistoryTokens(a.Sess.Messages[i], i, last))*scale + 0.5)
 		}
 		if tailTokens > a.keepVerbatimTokens() {
 			// The prepared summary covered a smaller history; using it now
@@ -149,16 +174,27 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 		}
 		newMsgs = append(newMsgs, a.Sess.Messages[split:]...)
 		if err := a.Sess.ReplaceMessages(newMsgs); err == nil {
+			after := a.historyTokens()
+			if historyBefore-after < summaryReclaimFloor(historyBefore) {
+				a.compactNoopAt = after
+				a.Trace.Emit("compact_noop", map[string]any{"kind": "summarize", "before": historyBefore, "after": after})
+				return
+			}
+			a.compactNoopAt = 0
 			a.lastMeasuredInput = 0
+			a.Trace.Emit("compact", map[string]any{"kind": "summarize", "before": historyBefore, "after": after})
 			if a.Hooks.OnCompact != nil {
-				a.Hooks.OnCompact("summarize", before, a.historyTokens())
+				a.Hooks.OnCompact("summarize", before, after)
 			}
 			return
 		}
 	}
 	reclaimed := a.pruneToolOutputs()
-	if reclaimed > 0 && a.Hooks.OnCompact != nil {
-		a.Hooks.OnCompact("prune", before, a.historyTokens())
+	if reclaimed > 0 {
+		a.compactNoopAt = 0
+		if a.Hooks.OnCompact != nil {
+			a.Hooks.OnCompact("prune", before, a.historyTokens())
+		}
 	}
 	if a.historyTokens() <= trigger {
 		return
@@ -171,13 +207,17 @@ func (a *Agent) maybeCompact(ctx context.Context) {
 		}
 		return
 	}
-	if a.historyTokens() >= mid {
-		a.Trace.Emit("compact_noop", map[string]any{"kind": "summarize", "tokens": mid})
+	after := a.historyTokens()
+	if mid-after < summaryReclaimFloor(mid) {
+		a.compactNoopAt = after
+		a.Trace.Emit("compact_noop", map[string]any{"kind": "summarize", "before": mid, "after": after})
 		return
 	}
+	a.compactNoopAt = 0
 	a.lastMeasuredInput = 0
+	a.Trace.Emit("compact", map[string]any{"kind": "summarize", "before": mid, "after": after})
 	if a.Hooks.OnCompact != nil {
-		a.Hooks.OnCompact("summarize", mid, a.historyTokens())
+		a.Hooks.OnCompact("summarize", mid, after)
 	}
 }
 
@@ -341,8 +381,10 @@ func (a *Agent) CompactNowFocus(ctx context.Context, focus string) error {
 		return err
 	}
 	a.lastMeasuredInput = 0
+	after := a.historyTokens()
+	a.Trace.Emit("compact", map[string]any{"kind": "summarize", "before": mid, "after": after, "manual": true})
 	if a.Hooks.OnCompact != nil {
-		a.Hooks.OnCompact("summarize", mid, a.historyTokens())
+		a.Hooks.OnCompact("summarize", mid, after)
 	}
 	return nil
 }
@@ -419,8 +461,10 @@ func (a *Agent) summarySplit(msgs []llm.Message) int {
 	acc := 0
 	crossed := false
 	keep := a.keepVerbatimTokens()
+	last := lastAssistantIndex(msgs)
+	scale := a.tokenEstimateScale()
 	for i := len(msgs) - 1; i >= 0; i-- {
-		acc += tokens.Estimate(msgs[i].Content) + 8
+		acc += int(float64(a.messageHistoryTokens(msgs[i], i, last))*scale + 0.5)
 		if acc >= keep {
 			split = i + 1
 			crossed = true

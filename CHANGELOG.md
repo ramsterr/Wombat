@@ -24,6 +24,17 @@ All notable changes to Wombat are recorded here. The format follows
   per session, survives resume, and shows as `MAX` or `ZEN` in the footer.
   Switching rebuilds the agent and is blocked during a streaming run.
 
+### Fixed
+
+- **Compaction now counts the tokens it is trying to remove.** The split that
+  chooses the verbatim tail used only message content, while the context
+  report also counts reasoning, tool-call arguments, and attachments. A
+  reasoning-heavy session could therefore summarize and still report almost
+  no reduction. Both paths now share one accounting, and a summary that
+  reclaims less than 5% (minimum 1000 tokens) is treated as ineffective and
+  not retried until the history grows. Successful compactions emit a
+  `compact` trace event with the before/after counts.
+
 ### Changed
 
 - **Lean minimal is the default tool profile.** The default now includes
@@ -181,8 +192,6 @@ All notable changes to Wombat are recorded here. The format follows
   enables wheel scrolling. Terminal control sequences and stray mouse reports
   are scrubbed from the composer and transcript so scrolling cannot corrupt
   the screen.
-
-### Fixed
 
 - `wombat setup` now persists the provider, base URL, and API key to the global
   config as soon as they are entered. Ctrl+C during model probing no longer
