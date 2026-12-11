@@ -558,6 +558,11 @@ bounded band (`[base/2, base*1.5]`) using the measured input, cache hit rate,
 growth per step, and remaining token budget. It never goes below 16k or above
 the model trigger, and hysteresis stops it from oscillating.
 
+Compaction counts reasoning, tool-call arguments, and attachments when
+choosing the retained tail, not just message content. If a summary reclaims
+less than 5% (minimum 1000 tokens), Wombat treats it as ineffective and does
+not retry until the history grows.
+
 The lead also has general run budgets:
 
 ```sh
