@@ -34,6 +34,10 @@ All notable changes to Wombat are recorded here. The format follows
   reclaims less than 5% (minimum 1000 tokens) is treated as ineffective and
   not retried until the history grows. Successful compactions emit a
   `compact` trace event with the before/after counts.
+- **`/power` in the opentui bridge.** The command was listed in the palette
+  but the Go bridge returned `unknown command`. It now switches max/zen,
+  persists the choice in session metadata, rebuilds the agent, and reports the
+  profile in bridge state and the footer.
 
 ### Changed
 

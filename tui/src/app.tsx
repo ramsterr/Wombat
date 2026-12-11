@@ -51,6 +51,7 @@ const emptyState: SessionState = {
   provider: "",
   model: "",
   mode: "create",
+  power: "max",
   cwd: "",
   branch: "",
   session: "",
@@ -125,6 +126,11 @@ function FooterMeta(props: {
       <Show when={props.state.mode && props.width >= 96}>
         <text fg={props.colors().ink} bg={props.colors().accent} attributes={TextAttributes.BOLD} wrapMode="none">
           {" "}{props.state.mode}{" "}
+        </text>
+      </Show>
+      <Show when={props.state.power && props.width >= 96}>
+        <text fg={props.colors().ink} bg={props.colors().accent2} attributes={TextAttributes.BOLD} wrapMode="none">
+          {" "}{props.state.power}{" "}
         </text>
       </Show>
     </box>
