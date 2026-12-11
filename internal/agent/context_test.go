@@ -170,3 +170,14 @@ func TestMaybeCompactReclaimsReasoningHeavyHistory(t *testing.T) {
 		t.Fatalf("compaction reclaimed too little: %d -> %d", before, after)
 	}
 }
+
+func TestRunKeepsCompactionNoopGuard(t *testing.T) {
+	a, _, _, _, _ := newTestAgent(t, true)
+	a.compactNoopAt = 12345
+	if err := a.Run(context.Background(), "do it"); err != nil {
+		t.Fatal(err)
+	}
+	if a.compactNoopAt != 12345 {
+		t.Fatalf("compactNoopAt = %d, want the guard to survive a new run", a.compactNoopAt)
+	}
+}

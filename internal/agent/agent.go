@@ -194,7 +194,6 @@ func (a *Agent) RunWithAttachments(ctx context.Context, input string, attachment
 	a.lastMeasuredInput = 0
 	a.prevMeasuredInput = 0
 	a.compactCurrent = 0
-	a.compactNoopAt = 0
 	a.overflowCompacted = false
 	a.prepMu.Lock()
 	a.prepSummary, a.prepState, a.prepSplit, a.prepInFlight = "", "", 0, false

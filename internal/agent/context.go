@@ -381,6 +381,7 @@ func (a *Agent) CompactNowFocus(ctx context.Context, focus string) error {
 		return err
 	}
 	a.lastMeasuredInput = 0
+	a.compactNoopAt = 0
 	after := a.historyTokens()
 	a.Trace.Emit("compact", map[string]any{"kind": "summarize", "before": mid, "after": after, "manual": true})
 	if a.Hooks.OnCompact != nil {
