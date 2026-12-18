@@ -22,7 +22,7 @@ type bashArgs struct {
 func (t *Bash) Name() string  { return "bash" }
 func (t *Bash) Class() string { return "bash" }
 func (t *Bash) Description() string {
-	return "Run a shell command in the working directory. Returns combined stdout/stderr and exit code. Foreground commands default to a 30s timeout; pass timeout_ms for slow commands. Use background for a server, watcher, or long test run: it returns a job id immediately, and jobs, job_output, and job_kill manage it. Never scan /, ~, or the home directory recursively; use focused paths inside the workspace."
+	return "Run a shell command in the working directory. Returns combined stdout/stderr and exit code. Foreground commands default to a 30s timeout; pass timeout_ms for slow commands. Use background for a server, watcher, or long test run: it returns a job id immediately, and jobs, job_output, and job_kill manage it. Prefer focused paths inside the workspace."
 }
 func (t *Bash) Schema() map[string]any {
 	return obj(map[string]any{
@@ -44,9 +44,6 @@ func (t *Bash) Run(ctx context.Context, raw json.RawMessage, env *Env) (string, 
 		return "", err
 	}
 	if err := env.checkShellWriteIsolation(a.Command); err != nil {
-		return "", err
-	}
-	if err := checkSearchScope(env, a.Command); err != nil {
 		return "", err
 	}
 	if target := shellSecretTarget(a.Command); target != "" {

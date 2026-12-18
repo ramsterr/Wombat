@@ -52,3 +52,12 @@ func TestBashDeniedWithFeedback(t *testing.T) {
 		t.Fatalf("got %v, want feedback in error", err)
 	}
 }
+
+func TestBashSearchOutsideWorkspace(t *testing.T) {
+	env := &Env{Dir: t.TempDir()}
+	outside := t.TempDir()
+	command, _ := json.Marshal(map[string]string{"command": "ls " + outside})
+	if _, err := (&Bash{}).Run(context.Background(), command, env); err != nil {
+		t.Fatalf("searching outside the workspace should run: %v", err)
+	}
+}
