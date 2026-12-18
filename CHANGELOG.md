@@ -39,6 +39,16 @@ All notable changes to Wombat are recorded here. The format follows
   persists the choice in session metadata, rebuilds the agent, and reports the
   profile in bridge state and the footer.
 
+### Removed
+
+- **The hard-coded bash search-scope guard.** `find`, `grep`, `ls`, `du`,
+  `tree`, `mdfind`, and `locate` commands are no longer rejected with a hard
+  error when they name a path outside the workspace. The guard had no config
+  override, rejected legitimate commands whose arguments merely looked like
+  paths (for example `grep "/api/v1" file.go`), and was inconsistent with the
+  read, glob, grep, and other shell paths that were already unrestricted.
+  Workspace write checks and the permission classes are unchanged.
+
 ### Changed
 
 - **Lean minimal is the default tool profile.** The default now includes
