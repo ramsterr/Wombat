@@ -891,6 +891,9 @@ export function App() {
   let idSeq = 1
   let toastTimer: ReturnType<typeof setTimeout> | undefined
   let elapsedTimer: ReturnType<typeof setInterval> | undefined
+  let streamTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingStream = ""
+  let pendingReasoning = ""
 
   const themeInfo = createMemo(() => resolveTheme(themeName(), themes()))
   const colors = createMemo(() => themeColors(themeInfo()))
@@ -1032,6 +1035,39 @@ export function App() {
 
   function pushEntry(entry: Entry) {
     setEntries("list", entries.list.length, entry)
+  }
+
+  // flushStream applies buffered deltas in one store write. A fast model sends
+  // hundreds of deltas a second; rendering each one rebuilt the whole message
+  // and could starve the frame loop until the heap ran out.
+  function flushStream() {
+    if (streamTimer) {
+      clearTimeout(streamTimer)
+      streamTimer = undefined
+    }
+    if (!pendingStream && !pendingReasoning) return
+    const text = pendingStream
+    const reasoning = pendingReasoning
+    pendingStream = ""
+    pendingReasoning = ""
+    const last = entries.list[entries.list.length - 1]
+    if (last?.kind === "assistant" && last.streaming) {
+      setEntries("list", entries.list.length - 1, produce((entry) => {
+        if (entry.kind !== "assistant") return
+        if (text) entry.text += text
+        if (reasoning) entry.reasoning += reasoning
+      }))
+      return
+    }
+    pushEntry({ id: idSeq++, kind: "assistant", text, reasoning, streaming: true })
+  }
+
+  function scheduleStreamFlush() {
+    if (streamTimer) return
+    streamTimer = setTimeout(() => {
+      streamTimer = undefined
+      flushStream()
+    }, 33)
   }
 
   function addHistoryItems(items: any[] | null | undefined) {
@@ -1397,6 +1433,7 @@ export function App() {
   }
 
   function handleEvent(event: BridgeEvent) {
+    if (event.type !== "text_delta" && event.type !== "reasoning_delta") flushStream()
     switch (event.type) {
       case "ready": {
         batch(() => {
@@ -1434,25 +1471,13 @@ export function App() {
         return
       }
       case "text_delta": {
-        const last = entries.list[entries.list.length - 1]
-        if (last?.kind === "assistant" && last.streaming) {
-          setEntries("list", entries.list.length - 1, produce((entry) => {
-            if (entry.kind === "assistant") entry.text += event.text ?? ""
-          }))
-        } else {
-          pushEntry({ id: idSeq++, kind: "assistant", text: event.text ?? "", reasoning: "", streaming: true })
-        }
+        pendingStream += event.text ?? ""
+        scheduleStreamFlush()
         return
       }
       case "reasoning_delta": {
-        const last = entries.list[entries.list.length - 1]
-        if (last?.kind === "assistant" && last.streaming) {
-          setEntries("list", entries.list.length - 1, produce((entry) => {
-            if (entry.kind === "assistant") entry.reasoning += event.text ?? ""
-          }))
-        } else {
-          pushEntry({ id: idSeq++, kind: "assistant", text: "", reasoning: event.text ?? "", streaming: true })
-        }
+        pendingReasoning += event.text ?? ""
+        scheduleStreamFlush()
         return
       }
       case "assistant_reset": {
@@ -2048,6 +2073,7 @@ export function App() {
       bridge?.stop()
       if (toastTimer) clearTimeout(toastTimer)
       if (elapsedTimer) clearInterval(elapsedTimer)
+      if (streamTimer) clearTimeout(streamTimer)
     })
   })
 

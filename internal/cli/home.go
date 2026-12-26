@@ -10,9 +10,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/ramsterr/Wombat/internal/config"
 	"github.com/ramsterr/Wombat/internal/session"
+	"golang.org/x/term"
 )
 
 const uiInstallCommand = "curl -fsSL https://raw.githubusercontent.com/ramsterr/Wombat/main/update.sh | sh"
@@ -177,11 +179,41 @@ func openTUILibrary(app string) (string, error) {
 	return "", uiSetupError("the native opentui renderer is missing (expected " + filepath.Join(config.Home(), "native", name) + ")")
 }
 
+// terminalSnapshot remembers the tty state from before the frontend started so a
+// crash that left raw mode and the alternate screen behind can be undone.
+type terminalSnapshot struct {
+	fd    int
+	state *term.State
+}
+
+func captureTerminal() terminalSnapshot {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return terminalSnapshot{fd: -1}
+	}
+	state, err := term.GetState(fd)
+	if err != nil {
+		return terminalSnapshot{fd: fd}
+	}
+	return terminalSnapshot{fd: fd, state: state}
+}
+
+func (t terminalSnapshot) restore() {
+	// Leave the alternate screen, show the cursor, and drop the input modes the
+	// renderer switches on. A process killed by a signal never runs its own
+	// cleanup, so the parent has to write this before the shell prompt returns.
+	os.Stdout.WriteString("\x1b[?2026l\x1b[?1016l\x1b[?2031l\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h\x1b[0m\x1b[?1049l")
+	if t.fd >= 0 && t.state != nil {
+		_ = term.Restore(t.fd, t.state)
+	}
+}
+
 func runOpenTUI(node, app, lib, sessionID string) error {
 	// The opentui client owns ctrl+c. The parent must not disappear before
 	// the child can restore the terminal.
 	signal.Ignore(os.Interrupt)
 	defer signal.Reset(os.Interrupt)
+	terminal := captureTerminal()
 	exe, err := os.Executable()
 	if err != nil {
 		exe = os.Args[0]
@@ -200,5 +232,16 @@ func runOpenTUI(node, app, lib, sessionID string) error {
 		env = append(env, "WOMBAT_OTUI_LIB="+lib)
 	}
 	cmd.Env = env
-	return cmd.Run()
+	err = cmd.Run()
+	if err == nil {
+		return nil
+	}
+	terminal.restore()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			fmt.Fprintf(os.Stderr, "\nwombat ui stopped (%s)\n", status.Signal())
+		}
+	}
+	return err
 }

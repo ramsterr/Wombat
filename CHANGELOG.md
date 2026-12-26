@@ -4,6 +4,25 @@ All notable changes to Wombat are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Streaming no longer exhausts the TUI heap.** Each streamed delta used to
+  re-parse the whole assistant message and rebuild every block for it, which
+  stalled the frame loop and then aborted the Node frontend with
+  `JavaScript heap out of memory`. Deltas are now batched (at most one store
+  write per 33 ms) and unchanged markdown blocks keep their identity, so a
+  message is reconciled instead of recreated. A fast provider streaming a
+  table-heavy message holds a flat heap instead of climbing to the limit.
+- **Table cells no longer duplicate words when they wrap.** `wrapCell` emitted
+  the overflowing word on both lines; it now closes the line at the break and
+  carries the overflow to the next one.
+- **The terminal is restored when the UI dies.** The frontend resets the tty on
+  uncaught errors and termination signals, and the Go parent writes the
+  undo sequences and restores the saved termios state if the Node child is
+  killed, so the shell prompt is no longer buried under raw escape output.
+
 ## [0.3.0] — 2026-12-27
 
 ### Added

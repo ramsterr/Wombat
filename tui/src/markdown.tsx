@@ -44,8 +44,20 @@ function inlineNode(token: InlineToken, colors: ThemeColors) {
   }
 }
 
+function reconcileTokens(previous: InlineToken[], next: InlineToken[]): InlineToken[] {
+  if (previous.length === 0) return next
+  let changed = previous.length !== next.length
+  const out = next.map((token, index) => {
+    const prior = previous[index]
+    if (prior && prior.kind === token.kind && prior.text === token.text) return prior
+    changed = true
+    return token
+  })
+  return changed ? out : previous
+}
+
 function Inline(props: { value: string; colors: ThemeColors }) {
-  const tokens = createMemo(() => inlineTokens(props.value))
+  const tokens = createMemo<InlineToken[]>((previous) => reconcileTokens(previous ?? [], inlineTokens(props.value)))
   return <For each={tokens()}>{(token) => inlineNode(token, props.colors)}</For>
 }
 
@@ -297,26 +309,27 @@ function wrapCell(value: string, width: number): CellLine[] {
   let line: StyledChar[] = []
   let lineWidth = 0
   let lastBreak = -1
-  const resetBreak = (rest: StyledChar[]) => {
-    line = rest
-    lineWidth = rest.reduce((sum, char) => sum + char.width, 0)
+  // breakLine closes the current line at cut and carries the overflow onto a
+  // fresh line. Only the part before cut is emitted, so no word is drawn twice.
+  const breakLine = (cut: number) => {
+    const rest = line.slice(cut)
+    lines.push(charsToTokens(trimChars(line.slice(0, cut))))
+    line = []
+    lineWidth = 0
     lastBreak = -1
-    for (let i = 0; i < line.length; i++) {
-      if (line[i]?.text === " ") lastBreak = i + 1
+    for (const carried of rest) {
+      line.push(carried)
+      lineWidth += carried.width
+      if (carried.text === " ") lastBreak = line.length
     }
-  }
-  const flush = (rest: StyledChar[]) => {
-    lines.push(charsToTokens(trimChars(line)))
-    resetBreak(trimChars(rest))
   }
   for (const char of chars) {
     if (char.text === "\n") {
-      flush([])
+      breakLine(line.length)
       continue
     }
-    if (lineWidth + char.width > limit && line.length > 0) {
-      const cut = lastBreak > 0 ? lastBreak : line.length
-      flush(line.slice(cut))
+    while (lineWidth + char.width > limit && line.length > 0) {
+      breakLine(lastBreak > 0 ? lastBreak : line.length)
     }
     line.push(char)
     lineWidth += char.width
@@ -455,8 +468,54 @@ function Table(props: { rows: string[][]; colors: ThemeColors; width: number }) 
   )
 }
 
+// sameBlock compares two parsed blocks by value so a streaming delta that only
+// changes the tail keeps every earlier block identical.
+function sameBlock(a: Block, b: Block): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === "blank" || a.kind === "rule") return true
+  if (a.kind === "text" && b.kind === "text") {
+    return (
+      a.text === b.text &&
+      a.heading === b.heading &&
+      a.bullet === b.bullet &&
+      a.number === b.number &&
+      a.quote === b.quote &&
+      a.indent === b.indent
+    )
+  }
+  if (a.kind === "code" && b.kind === "code") {
+    return a.lang === b.lang && a.lines.length === b.lines.length && a.lines.every((line, index) => line === b.lines[index])
+  }
+  if (a.kind === "table" && b.kind === "table") {
+    return (
+      a.header === b.header &&
+      a.rows.length === b.rows.length &&
+      a.rows.every(
+        (row, index) => row.length === b.rows[index]?.length && row.every((cell, column) => cell === b.rows[index]?.[column]),
+      )
+    )
+  }
+  return false
+}
+
+// reconcileBlocks keeps the identity of blocks that did not change. Without it
+// <For> treats every delta as a whole new message, tears down and rebuilds the
+// renderable tree, and opentui 0.8 leaks the discarded nodes until the heap
+// limit aborts the process.
+function reconcileBlocks(previous: Block[], next: Block[]): Block[] {
+  if (previous.length === 0) return next
+  let changed = previous.length !== next.length
+  const out = next.map((block, index) => {
+    const prior = previous[index]
+    if (prior && sameBlock(prior, block)) return prior
+    changed = true
+    return block
+  })
+  return changed ? out : previous
+}
+
 export function Markdown(props: { text: string; colors: ThemeColors; streaming?: boolean; width?: number }) {
-  const parsed = createMemo(() => blocks(props.text))
+  const parsed = createMemo<Block[]>((previous) => reconcileBlocks(previous ?? [], blocks(props.text)))
   const width = () => Math.max(12, Math.floor(props.width ?? 100))
   return (
     <box flexDirection="column">
