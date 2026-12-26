@@ -24,6 +24,7 @@ import * as path from "node:path"
 import { BridgeClient } from "./bridge.js"
 import { wordmarkLarge, wombatFigure } from "./ascii.js"
 import { Markdown } from "./markdown.js"
+import { StreamBuffer, type StreamChunk } from "./stream.js"
 import type {
   Attachment,
   BridgeEvent,
@@ -891,6 +892,7 @@ export function App() {
   let idSeq = 1
   let toastTimer: ReturnType<typeof setTimeout> | undefined
   let elapsedTimer: ReturnType<typeof setInterval> | undefined
+  const stream = new StreamBuffer(applyStreamChunk)
 
   const themeInfo = createMemo(() => resolveTheme(themeName(), themes()))
   const colors = createMemo(() => themeColors(themeInfo()))
@@ -1032,6 +1034,29 @@ export function App() {
 
   function pushEntry(entry: Entry) {
     setEntries("list", entries.list.length, entry)
+  }
+
+  // applyStreamChunk writes buffered deltas in one store write. A fast model
+  // sends hundreds of deltas a second; rendering each one rebuilt the whole
+  // message and could starve the frame loop until the heap ran out.
+  function applyStreamChunk(chunk: StreamChunk) {
+    const last = entries.list[entries.list.length - 1]
+    if (last?.kind === "assistant" && last.streaming) {
+      setEntries("list", entries.list.length - 1, produce((entry) => {
+        if (entry.kind !== "assistant") return
+        if (chunk.text) entry.text += chunk.text
+        if (chunk.reasoning) entry.reasoning += chunk.reasoning
+      }))
+      return
+    }
+    pushEntry({ id: idSeq++, kind: "assistant", text: chunk.text, reasoning: chunk.reasoning, streaming: true })
+  }
+
+  // clearTranscript empties the list and drops buffered deltas, so a pending
+  // flush cannot put a cleared partial reply back on screen.
+  function clearTranscript() {
+    stream.drop()
+    setEntries("list", [])
   }
 
   function addHistoryItems(items: any[] | null | undefined) {
@@ -1294,7 +1319,7 @@ export function App() {
       return
     }
     if (value === "/clear") {
-      setEntries("list", [])
+      clearTranscript()
       bridge?.send({ type: "command", line: value })
       textarea?.clear()
       setPromptText("")
@@ -1344,7 +1369,7 @@ export function App() {
       return
     }
     if (entry.name === "/clear") {
-      setEntries("list", [])
+      clearTranscript()
       bridge?.send({ type: "command", line: entry.name })
       return
     }
@@ -1397,6 +1422,7 @@ export function App() {
   }
 
   function handleEvent(event: BridgeEvent) {
+    if (event.type !== "text_delta" && event.type !== "reasoning_delta") stream.flush()
     switch (event.type) {
       case "ready": {
         batch(() => {
@@ -1409,7 +1435,7 @@ export function App() {
           if (Array.isArray(event.commands)) setCommands(event.commands)
           if (Array.isArray(event.themes) && event.themes.length > 0) setThemes(event.themes)
           if (event.state?.theme) setThemeName(event.state.theme)
-          setEntries("list", [])
+          clearTranscript()
           addHistoryItems(event.history)
           setPreviews("list", event.previews ?? [])
           setTodos("list", event.todos ?? [])
@@ -1434,25 +1460,11 @@ export function App() {
         return
       }
       case "text_delta": {
-        const last = entries.list[entries.list.length - 1]
-        if (last?.kind === "assistant" && last.streaming) {
-          setEntries("list", entries.list.length - 1, produce((entry) => {
-            if (entry.kind === "assistant") entry.text += event.text ?? ""
-          }))
-        } else {
-          pushEntry({ id: idSeq++, kind: "assistant", text: event.text ?? "", reasoning: "", streaming: true })
-        }
+        stream.push("text", event.text ?? "")
         return
       }
       case "reasoning_delta": {
-        const last = entries.list[entries.list.length - 1]
-        if (last?.kind === "assistant" && last.streaming) {
-          setEntries("list", entries.list.length - 1, produce((entry) => {
-            if (entry.kind === "assistant") entry.reasoning += event.text ?? ""
-          }))
-        } else {
-          pushEntry({ id: idSeq++, kind: "assistant", text: "", reasoning: event.text ?? "", streaming: true })
-        }
+        stream.push("reasoning", event.text ?? "")
         return
       }
       case "assistant_reset": {
@@ -1519,11 +1531,11 @@ export function App() {
         return
       }
       case "clear": {
-        setEntries("list", [])
+        clearTranscript()
         return
       }
       case "history": {
-        setEntries("list", [])
+        clearTranscript()
         addHistoryItems(event.items)
         return
       }
@@ -2048,6 +2060,7 @@ export function App() {
       bridge?.stop()
       if (toastTimer) clearTimeout(toastTimer)
       if (elapsedTimer) clearInterval(elapsedTimer)
+      stream.drop()
     })
   })
 
