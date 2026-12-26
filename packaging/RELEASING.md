@@ -3,8 +3,8 @@
 Wombat is installed and updated from `main` with `update.sh`. That script builds
 the Go binary and the opentui frontend, then installs both to `~/.local/bin` and
 `~/.wombat`. Do not publish a release as the normal install path: release
-archives contain only the Go binary, not the UI assets, so they open the removed
-classic interface.
+archives contain only the Go binary, not the UI assets, so they cannot start the
+TUI: the binary prints the install command instead.
 
 ## Cutting an optional release
 

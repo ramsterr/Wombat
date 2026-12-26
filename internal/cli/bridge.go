@@ -27,10 +27,10 @@ import (
 	"github.com/ramsterr/Wombat/internal/mode"
 	"github.com/ramsterr/Wombat/internal/modelinfo"
 	"github.com/ramsterr/Wombat/internal/session"
+	"github.com/ramsterr/Wombat/internal/theme"
 	"github.com/ramsterr/Wombat/internal/todo"
 	"github.com/ramsterr/Wombat/internal/tokens"
 	"github.com/ramsterr/Wombat/internal/tools"
-	"github.com/ramsterr/Wombat/internal/tui"
 )
 
 // The bridge is the Go side of the opentui frontend. It speaks newline
@@ -204,7 +204,7 @@ func cmdBridge(args []string) error {
 		"version":  VersionString(),
 		"state":    b.state(),
 		"commands": bridgeCommands(),
-		"themes":   tui.ThemeCatalog(),
+		"themes":   theme.Catalog(),
 		"history":  b.historyEntries(),
 		"previews": b.previews,
 		"todos":    b.todoItems(),
@@ -292,7 +292,7 @@ func (b *bridge) state() map[string]any {
 		"mode":        b.mode.Label(),
 		"power":       bridgePowerLabel(b.power),
 		"cwd":         b.cwd,
-		"branch":      tui.GitBranch(b.cwd),
+		"branch":      gitBranch(b.cwd),
 		"session":     sessionID,
 		"title":       title,
 		"auto":        b.auto,
@@ -1357,7 +1357,7 @@ func (b *bridge) statusText() string {
 		sessionID = b.sess.ID()
 	}
 	return fmt.Sprintf("provider  %s\nmodel     %s\nsession   %s\ndir       %s\nbranch    %s\nmode      %s\nauto      %v\nreasoning %s\ncontext   %s / %s\npending   %d attachments",
-		b.cfg.Provider, b.cfg.ActiveModel(), sessionID, b.cwd, tui.GitBranch(b.cwd),
+		b.cfg.Provider, b.cfg.ActiveModel(), sessionID, b.cwd, gitBranch(b.cwd),
 		b.mode.Label(), b.auto, b.cfg.Reasoning, humanTokens(b.history), humanTokens(b.window), len(b.atts))
 }
 

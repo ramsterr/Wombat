@@ -5,7 +5,7 @@
 #
 # Installs the current main branch, including the opentui frontend. There is
 # no release-binary path any more: a tagged binary does not carry the UI
-# assets, so it would open the removed classic interface.
+# assets, so it only prints the installer command.
 #
 # Environment:
 #   PREFIX=~/.local/bin  where to install the binary

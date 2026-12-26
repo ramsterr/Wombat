@@ -58,6 +58,11 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Removed
 
+- **The classic Bubble Tea TUI is gone.** `internal/tui` (34 files, ~12k lines)
+  is deleted, along with the `bubbletea`, `bubbles`, and `lipgloss`
+  dependencies. The opentui frontend is the only UI. The bridge still serves
+  the theme catalog (now `internal/theme/catalog.json`) and the branch label
+  (`internal/cli/gitbranch.go`), so `/theme` and the footer are unchanged.
 - **The hard-coded bash search-scope guard.** `find`, `grep`, `ls`, `du`,
   `tree`, `mdfind`, and `locate` commands are no longer rejected with a hard
   error when they name a path outside the workspace. The guard had no config
