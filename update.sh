@@ -1,5 +1,9 @@
 #!/bin/sh
 # Update Wombat to the latest main, including the opentui frontend.
+#
+# WOMBAT_BIN_DIR, WOMBAT_HOME, WOMBAT_SRC, WOMBAT_REPO, WOMBAT_REF override the
+# defaults; WOMBAT_SKIP_PATH_CHECK=1 skips the PATH shadow checks for
+# package-managed installs such as Homebrew.
 set -eu
 
 REPO="${WOMBAT_REPO:-https://github.com/ramsterr/Wombat.git}"
@@ -102,6 +106,11 @@ cp "$SRC/tui/native/$OTUI_LIB" "$NATIVE_DIR/$OTUI_LIB"
 
 echo "updated: $BIN_DIR/wombat ($REF @ $COMMIT)"
 "$BIN_DIR/wombat" version
+# A package-managed install (Homebrew formula) drops the binary into its own
+# prefix; PATH shadow checks do not apply there.
+if [ "${WOMBAT_SKIP_PATH_CHECK:-}" = "1" ]; then
+  exit 0
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "warning: $BIN_DIR is not on PATH; add it to use \`wombat\` from anywhere." ;;
@@ -109,14 +118,15 @@ esac
 for SHADOW in /opt/homebrew/bin/wombat /usr/local/bin/wombat /home/linuxbrew/.linuxbrew/bin/wombat; do
   [ -x "$SHADOW" ] || continue
   [ "$SHADOW" = "$BIN_DIR/wombat" ] && continue
-  echo "warning: an old wombat is still installed at $SHADOW" >&2
-  echo "         it opens the removed classic interface; drop it with: brew uninstall wombat" >&2
+  echo "warning: another wombat is installed at $SHADOW" >&2
+  echo "         if it is the old 0.2.x copy it opens the removed classic interface; fix it with: brew upgrade wombat" >&2
 done
 CURRENT="$(command -v wombat 2>/dev/null || true)"
 if [ -n "$CURRENT" ] && [ "$CURRENT" != "$BIN_DIR/wombat" ]; then
   echo "error: 'wombat' resolves to $CURRENT, not $BIN_DIR/wombat." >&2
   echo "       that copy is an older build and opens the old interface." >&2
-  echo "       remove it (Homebrew: brew uninstall wombat), or put $BIN_DIR before it on PATH," >&2
+  echo "       update it (Homebrew: brew upgrade wombat), or remove it (brew uninstall wombat)," >&2
+  echo "       or put $BIN_DIR before it on PATH," >&2
   echo "       then run: hash -r" >&2
   exit 1
 fi

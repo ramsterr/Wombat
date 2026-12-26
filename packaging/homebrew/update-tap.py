@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Update the wombat Homebrew formula in a tap after a release.
+"""Update the wombat Homebrew formula in a tap.
 
-Used by .github/workflows/release.yml and .github/workflows/tap.yml. It reads
-checksums.txt from the published release, renders the formula, and commits it
-to the tap repository with git.
+The formula builds the current main branch with update.sh, so Homebrew installs
+the same Go binary and opentui frontend as every other install path. The pinned
+copy of update.sh at the release commit gives Homebrew a stable SHA-256.
 
-    update-tap.py --tap ramsterr/homebrew-wombat --version 0.2.3 --checksums checksums.txt
+Used by .github/workflows/release.yml and .github/workflows/tap.yml:
+
+    update-tap.py --tap ramsterr/homebrew-wombat --version 0.3.0 --commit <sha>
 
 The token comes from HOMEBREW_TAP_TOKEN (a fine-grained PAT with contents:
 write on the tap repository) or GITHUB_TOKEN.
@@ -14,46 +16,54 @@ write on the tap repository) or GITHUB_TOKEN.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 FORMULA_PATH = "Formula/wombat.rb"
 
 TEMPLATE = '''class Wombat < Formula
   desc "A lightweight coding agent for the terminal"
   homepage "https://github.com/ramsterr/Wombat"
+  url "https://raw.githubusercontent.com/ramsterr/Wombat/{commit}/update.sh"
   version "{version}"
+  sha256 "{sha256}"
   license "MIT"
 
-  on_macos do
-    if Hardware::CPU.arm?
-      url "https://github.com/ramsterr/Wombat/releases/download/v{version}/wombat_{version}_darwin_arm64.tar.gz"
-      sha256 "{darwin_arm64}"
-    else
-      url "https://github.com/ramsterr/Wombat/releases/download/v{version}/wombat_{version}_darwin_amd64.tar.gz"
-      sha256 "{darwin_amd64}"
-    end
-  end
-
-  on_linux do
-    if Hardware::CPU.arm?
-      url "https://github.com/ramsterr/Wombat/releases/download/v{version}/wombat_{version}_linux_arm64.tar.gz"
-      sha256 "{linux_arm64}"
-    else
-      url "https://github.com/ramsterr/Wombat/releases/download/v{version}/wombat_{version}_linux_amd64.tar.gz"
-      sha256 "{linux_amd64}"
-    end
-  end
+  depends_on "go" => :build
+  depends_on "node"
 
   def install
-    bin.install "wombat"
+    ENV["WOMBAT_REPO"] = "https://github.com/ramsterr/Wombat.git"
+    ENV["WOMBAT_REF"] = "main"
+    ENV["WOMBAT_SRC"] = buildpath/"src"
+    ENV["WOMBAT_BIN_DIR"] = buildpath/"out/bin"
+    ENV["WOMBAT_HOME"] = buildpath/"out/home"
+    ENV["WOMBAT_SKIP_PATH_CHECK"] = "1"
+    ENV["GOCACHE"] = buildpath/".cache/go-build"
+    ENV["GOMODCACHE"] = buildpath/".cache/go-mod"
+    ENV["GOTELEMETRY"] = "off"
+    ENV["npm_config_cache"] = buildpath/".cache/npm"
+    system "sh", "update.sh"
+    bin.install "out/bin/wombat"
+    (share/"wombat/tui").install "out/home/ui/app.mjs"
+    (share/"wombat/native").install Dir["out/home/native/*"]
+  end
+
+  def caveats
+    <<~EOS
+      Wombat is built from the current main branch when Homebrew installs it,
+      so this formula ships the same opentui frontend as update.sh. Run
+      `brew reinstall wombat` to rebuild from the latest main.
+    EOS
   end
 
   test do
-    assert_match "wombat {version}", shell_output("#{{bin}}/wombat version")
+    assert_match "wombat ", shell_output("#{{bin}}/wombat version")
   end
 end
 '''
@@ -76,33 +86,20 @@ def basic_auth(token: str) -> str:
     return base64.b64encode(f"x-access-token:{token}".encode()).decode()
 
 
-def parse_checksums(path: str) -> dict[str, str]:
-    sums: dict[str, str] = {}
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            sums[parts[-1].lstrip("*")] = parts[0]
-    return sums
-
-
-def required_sums(sums: dict[str, str], version: str) -> dict[str, str]:
-    wanted = {}
-    for goos in ("darwin", "linux"):
-        for goarch in ("amd64", "arm64"):
-            name = f"wombat_{version}_{goos}_{goarch}.tar.gz"
-            if name not in sums:
-                raise SystemExit(f"missing checksum for {name}")
-            wanted[f"{goos}_{goarch}"] = sums[name]
-    return wanted
+def fetch_update_sha256(commit: str, token: str) -> str:
+    url = f"https://raw.githubusercontent.com/ramsterr/Wombat/{commit}/update.sh"
+    request = urllib.request.Request(url)
+    if token:
+        request.add_header("Authorization", f"token {token}")
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return hashlib.sha256(response.read()).hexdigest()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tap", required=True, help="owner/tap repository")
     parser.add_argument("--version", required=True)
-    parser.add_argument("--checksums", required=True)
+    parser.add_argument("--commit", required=True, help="commit the formula pins update.sh to")
     parser.add_argument("--message", default="")
     args = parser.parse_args()
 
@@ -110,8 +107,8 @@ def main() -> int:
     if not token:
         raise SystemExit("HOMEBREW_TAP_TOKEN is not set in this repository")
 
-    sums = required_sums(parse_checksums(args.checksums), args.version)
-    formula = TEMPLATE.format(version=args.version, **sums)
+    sha256 = fetch_update_sha256(args.commit, token)
+    formula = TEMPLATE.format(commit=args.commit, version=args.version, sha256=sha256)
 
     owner, repo = args.tap.split("/", 1)
     workdir = tempfile.mkdtemp(prefix="wombat-tap-")

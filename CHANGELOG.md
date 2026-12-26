@@ -38,11 +38,14 @@ All notable changes to Wombat are recorded here. The format follows
   so a fresh binary started inside a checkout opened that checkout's stale
   frontend. The installed bundle is now used unless the binary itself sits
   beside a `tui/` directory.
-- **Old Homebrew copies no longer pass for the current build.** `update.sh`
-  warns when an old `/opt/homebrew/bin/wombat` (or `/usr/local/bin`,
-  linuxbrew) is still installed, the shadowing error names
-  `brew uninstall wombat`, and the README tells macOS users to remove that
-  pre-opentui 0.2.x copy before installing.
+- **The Homebrew formula builds current `main`.** The tap pinned the 0.2.6
+  release, whose binary opened the classic interface, so `brew install wombat`
+  never got the opentui UI. `Formula/wombat.rb` now pins `update.sh` at the
+  release commit, runs it during `brew install`, and installs the binary plus
+  the built frontend under `share/wombat`; `wombat` finds the UI beside its
+  binary. `update.sh` accepts `WOMBAT_BIN_DIR`, `WOMBAT_HOME`, and
+  `WOMBAT_SKIP_PATH_CHECK=1` for such prefix installs, and still warns when an
+  old `/opt/homebrew/bin/wombat` copy shadows `~/.local/bin/wombat`.
 - **Compaction now counts the tokens it is trying to remove.** The split that
   chooses the verbatim tail used only message content, while the context
   report also counts reasoning, tool-call arguments, and attachments. A

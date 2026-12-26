@@ -32,12 +32,13 @@ node -v       # v26.4.0 or newer
 
 ### First install on macOS
 
-If Wombat was ever installed with Homebrew, remove that copy first. The formula
-ships the pre-opentui 0.2.x release, which opens the removed classic interface
-and shadows the build from `main`:
+A Homebrew copy installed before 0.3.0 is the pre-opentui 0.2.x release, which
+opens the removed classic interface and shadows the build from `main`. Refresh
+the tap, which now builds `main` with `update.sh`, or remove the copy:
 
 ```sh
-brew uninstall wombat 2>/dev/null || true
+brew update && brew upgrade wombat        # rebuilds the Homebrew copy from main
+brew uninstall wombat 2>/dev/null || true # or drop it and use update.sh below
 ```
 
 ```sh
@@ -674,11 +675,12 @@ hash -r
 **Wombat opens the old interface**
 
 That binary is an old release or a copy earlier on `PATH`, most often a
-Homebrew install. Check it:
+Homebrew install from before 0.3.0. Check it:
 
 ```sh
 command -v wombat   # must be ~/.local/bin/wombat
 wombat version      # a main build reports <version>-dev (commit, date)
+brew update && brew upgrade wombat   # rebuilds the tap formula from main
 brew uninstall wombat 2>/dev/null || true
 ```
 

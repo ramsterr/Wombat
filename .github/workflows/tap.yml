@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish (default: the latest release)"
+        description: "Version label for the formula (default: the latest release)"
         required: false
         default: ""
 
@@ -41,7 +41,7 @@ jobs:
           if [ -z "$VERSION" ]; then
             VERSION="$(gh release view --json tagName --jq .tagName | sed 's/^v//')"
           fi
-          echo "updating the tap to ${VERSION}"
-          gh release download "v${VERSION}" --pattern checksums.txt --dir . --clobber
-          python3 packaging/homebrew/update-tap.py --tap ramsterr/homebrew-wombat --version "$VERSION" --checksums checksums.txt
+          COMMIT="$(git rev-list -n1 "v${VERSION}")"
+          echo "updating the tap to ${VERSION} (${COMMIT})"
+          python3 packaging/homebrew/update-tap.py --tap ramsterr/homebrew-wombat --version "$VERSION" --commit "$COMMIT"
           echo "the Homebrew formula is up to date"
