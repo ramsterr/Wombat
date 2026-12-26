@@ -32,6 +32,14 @@ node -v       # v26.4.0 or newer
 
 ### First install on macOS
 
+If Wombat was ever installed with Homebrew, remove that copy first. The formula
+ships the pre-opentui 0.2.x release, which opens the removed classic interface
+and shadows the build from `main`:
+
+```sh
+brew uninstall wombat 2>/dev/null || true
+```
+
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
@@ -665,10 +673,13 @@ hash -r
 
 **Wombat opens the old interface**
 
-That binary is an old release or a copy earlier on `PATH`. Check it:
+That binary is an old release or a copy earlier on `PATH`, most often a
+Homebrew install. Check it:
 
 ```sh
 command -v wombat   # must be ~/.local/bin/wombat
+wombat version      # a main build reports <version>-dev (commit, date)
+brew uninstall wombat 2>/dev/null || true
 ```
 
 Remove the old copy or put `~/.local/bin` first in `PATH`, run `hash -r`, and

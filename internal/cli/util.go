@@ -34,12 +34,7 @@ func init() {
 		return
 	}
 	if v := strings.TrimSpace(info.Main.Version); v != "" && v != "(devel)" {
-		Version = strings.TrimPrefix(v, "v")
-		// A pseudo-version means "built from source, past the last tag".
-		// Show it as <tag>-dev instead of the noisy Go form.
-		if i := strings.Index(Version, "-0."); i > 0 {
-			Version = Version[:i] + "-dev"
-		}
+		Version = devVersion(strings.TrimPrefix(v, "v"))
 	}
 	for _, setting := range info.Settings {
 		switch setting.Key {
@@ -53,6 +48,19 @@ func init() {
 			}
 		}
 	}
+}
+
+// devVersion turns a Go pseudo-version into the short dev form. A build past
+// the last tag shows as <tag>-dev. A shallow clone has no tags, so Go stamps
+// it v0.0.0-<date>-<sha>; that is a source build, not an ancient 0.0.0.
+func devVersion(v string) string {
+	if i := strings.Index(v, "-0."); i > 0 {
+		return v[:i] + "-dev"
+	}
+	if strings.HasPrefix(v, "0.0.0-") {
+		return "dev"
+	}
+	return v
 }
 
 // VersionString is the human readable build description.

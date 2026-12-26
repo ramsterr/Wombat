@@ -112,8 +112,8 @@ func nodeSupportsOpenTUI(version string) bool {
 	return major > 26 || (major == 26 && minor >= 4)
 }
 
-// openTUIApp locates the built Solid app. It works from a checkout and from
-// a binary installed next to a tui/ directory.
+// openTUIApp locates the built Solid app. An installed copy wins: a checkout's
+// tui/dist may be an older build, so the working directory is the last resort.
 func openTUIApp() (string, error) {
 	candidates := []string{}
 	if value := strings.TrimSpace(os.Getenv("WOMBAT_TUI_APP")); value != "" {
@@ -127,10 +127,10 @@ func openTUIApp() (string, error) {
 			filepath.Join(dir, "..", "lib", "wombat", "tui", "app.mjs"),
 		)
 	}
+	candidates = append(candidates, filepath.Join(config.Home(), "ui", "app.mjs"))
 	if cwd, err := os.Getwd(); err == nil {
 		candidates = append(candidates, filepath.Join(cwd, "tui", "dist", "app.mjs"))
 	}
-	candidates = append(candidates, filepath.Join(config.Home(), "ui", "app.mjs"))
 	for _, candidate := range candidates {
 		if abs, err := filepath.Abs(candidate); err == nil {
 			candidate = abs

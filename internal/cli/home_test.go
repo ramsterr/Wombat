@@ -46,6 +46,33 @@ func TestOpenTUIAppFindsInstalledBundle(t *testing.T) {
 	}
 }
 
+func TestOpenTUIAppPrefersInstalledBundleOverCheckout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WOMBAT_HOME", home)
+	t.Setenv("WOMBAT_TUI_APP", "")
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+
+	installed := filepath.Join(home, "ui", "app.mjs")
+	checkout := filepath.Join(cwd, "tui", "dist", "app.mjs")
+	for _, path := range []string{installed, checkout} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("app"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := openTUIApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != installed {
+		t.Fatalf("app = %q, want the installed bundle %q", got, installed)
+	}
+}
+
 func TestOpenTUIAppExplainsHowToRepair(t *testing.T) {
 	t.Setenv("WOMBAT_HOME", t.TempDir())
 	t.Setenv("WOMBAT_TUI_APP", "")

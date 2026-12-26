@@ -47,6 +47,25 @@ fi
 COMMIT="$(git -C "$SRC" rev-parse --short HEAD)"
 echo "source: $REF @ $COMMIT"
 
+# A shallow clone carries no tags, so `go build` stamps the binary v0.0.0-....
+# Fetch the tags and stamp the next patch as `<tag+1>-dev`, the same shape a
+# build from a full clone reports.
+git -C "$SRC" fetch --depth 1 --tags "$REPO" >/dev/null 2>&1 || true
+TAG="$(git -C "$SRC" tag --list 'v*' --sort=-v:refname 2>/dev/null | head -n1 || true)"
+VERSION="dev"
+case "$TAG" in
+  v*.*.*)
+    DOTTED="${TAG#v}"
+    PATCH="${DOTTED##*.}"
+    VERSION="${DOTTED%.*}.$((PATCH + 1))-dev"
+    ;;
+esac
+BUILD_COMMIT="$(git -C "$SRC" rev-parse HEAD)"
+BUILD_DATE="$(git -C "$SRC" log -1 --format=%cI HEAD)"
+LDFLAGS="-X github.com/ramsterr/Wombat/internal/cli.Version=$VERSION"
+LDFLAGS="$LDFLAGS -X github.com/ramsterr/Wombat/internal/cli.Commit=$BUILD_COMMIT"
+LDFLAGS="$LDFLAGS -X github.com/ramsterr/Wombat/internal/cli.Date=$BUILD_DATE"
+
 echo "building the opentui frontend..."
 (
   cd "$SRC/tui"
@@ -67,7 +86,7 @@ echo "building wombat..."
 mkdir -p "$BIN_DIR" "$UI_DIR" "$NATIVE_DIR"
 (
   cd "$SRC"
-  go build -o "$BIN_DIR/wombat" ./cmd/wombat
+  go build -ldflags "$LDFLAGS" -o "$BIN_DIR/wombat" ./cmd/wombat
 )
 
 cp "$SRC/tui/dist/app.mjs" "$UI_DIR/app.mjs"
@@ -81,10 +100,18 @@ case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "warning: $BIN_DIR is not on PATH; add it to use \`wombat\` from anywhere." ;;
 esac
+for SHADOW in /opt/homebrew/bin/wombat /usr/local/bin/wombat /home/linuxbrew/.linuxbrew/bin/wombat; do
+  [ -x "$SHADOW" ] || continue
+  [ "$SHADOW" = "$BIN_DIR/wombat" ] && continue
+  echo "warning: an old wombat is still installed at $SHADOW" >&2
+  echo "         it opens the removed classic interface; drop it with: brew uninstall wombat" >&2
+done
 CURRENT="$(command -v wombat 2>/dev/null || true)"
 if [ -n "$CURRENT" ] && [ "$CURRENT" != "$BIN_DIR/wombat" ]; then
   echo "error: 'wombat' resolves to $CURRENT, not $BIN_DIR/wombat." >&2
-  echo "       remove that old copy or put $BIN_DIR before it on PATH, then run: hash -r" >&2
+  echo "       that copy is an older build and opens the old interface." >&2
+  echo "       remove it (Homebrew: brew uninstall wombat), or put $BIN_DIR before it on PATH," >&2
+  echo "       then run: hash -r" >&2
   exit 1
 fi
 echo "run: wombat"

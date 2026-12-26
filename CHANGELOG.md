@@ -4,7 +4,7 @@ All notable changes to Wombat are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] — 2026-12-27
 
 ### Added
 
@@ -26,6 +26,23 @@ All notable changes to Wombat are recorded here. The format follows
 
 ### Fixed
 
+- **The README installer reports a real version and the current interface.**
+  `update.sh` built a shallow clone that carried no tags, so `go build` stamped
+  the binary `v0.0.0-<date>-<sha>` and `wombat version` printed `0.0.0-...`.
+  The script now fetches the tags and stamps the next patch as `<version>-dev`
+  with the commit and date, so a build from `main` reports for example
+  `0.2.7-dev (275666a, 2026-12-19T01:42:45+05:30)`. A pseudo-version from a
+  tagless clone no longer shows as `0.0.0`.
+- **An installed UI bundle wins over a checkout's copy.** `wombat` looked for
+  `tui/dist/app.mjs` in the working directory before `~/.wombat/ui/app.mjs`,
+  so a fresh binary started inside a checkout opened that checkout's stale
+  frontend. The installed bundle is now used unless the binary itself sits
+  beside a `tui/` directory.
+- **Old Homebrew copies no longer pass for the current build.** `update.sh`
+  warns when an old `/opt/homebrew/bin/wombat` (or `/usr/local/bin`,
+  linuxbrew) is still installed, the shadowing error names
+  `brew uninstall wombat`, and the README tells macOS users to remove that
+  pre-opentui 0.2.x copy before installing.
 - **Compaction now counts the tokens it is trying to remove.** The split that
   chooses the verbatim tail used only message content, while the context
   report also counts reasoning, tool-call arguments, and attachments. A
@@ -633,7 +650,8 @@ Reliability, verification, parallel writers, and the release pipeline.
 - Bash runs through a shared command runner with a bounded output buffer.
 - The version string is stamped at build time instead of being hardcoded.
 
-[Unreleased]: https://github.com/ramsterr/Wombat/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/ramsterr/Wombat/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ramsterr/Wombat/releases/tag/v0.3.0
 [0.2.6]: https://github.com/ramsterr/Wombat/releases/tag/v0.2.6
 [0.2.5]: https://github.com/ramsterr/Wombat/releases/tag/v0.2.5
 [0.2.4]: https://github.com/ramsterr/Wombat/releases/tag/v0.2.4
