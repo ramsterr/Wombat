@@ -49,7 +49,8 @@ echo "source: $REF @ $COMMIT"
 
 # A shallow clone carries no tags, so `go build` stamps the binary v0.0.0-....
 # Fetch the tags and stamp the next patch as `<tag+1>-dev`, the same shape a
-# build from a full clone reports.
+# build from a full clone reports. When HEAD is exactly the tagged commit,
+# report the tag itself.
 git -C "$SRC" fetch --depth 1 --tags "$REPO" >/dev/null 2>&1 || true
 TAG="$(git -C "$SRC" tag --list 'v*' --sort=-v:refname 2>/dev/null | head -n1 || true)"
 VERSION="dev"
@@ -58,6 +59,11 @@ case "$TAG" in
     DOTTED="${TAG#v}"
     PATCH="${DOTTED##*.}"
     VERSION="${DOTTED%.*}.$((PATCH + 1))-dev"
+    HEAD_SHA="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)"
+    TAG_SHA="$(git -C "$SRC" rev-list -n1 "$TAG" 2>/dev/null || true)"
+    if [ -n "$HEAD_SHA" ] && [ "$HEAD_SHA" = "$TAG_SHA" ]; then
+      VERSION="$DOTTED"
+    fi
     ;;
 esac
 BUILD_COMMIT="$(git -C "$SRC" rev-parse HEAD)"
