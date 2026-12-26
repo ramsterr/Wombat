@@ -36,6 +36,16 @@ jobs:
             echo "HOMEBREW_TAP_TOKEN is present"
           fi
 
+  tui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+      - name: test
+        run: node --test tui/test/
+
   release-config:
     runs-on: ubuntu-latest
     steps:

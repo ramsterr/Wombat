@@ -15,6 +15,8 @@ All notable changes to Wombat are recorded here. The format follows
   write per 33 ms) and unchanged markdown blocks keep their identity, so a
   message is reconciled instead of recreated. A fast provider streaming a
   table-heavy message holds a flat heap instead of climbing to the limit.
+  Clearing the transcript drops buffered deltas, so a partial reply cannot
+  reappear after `/clear`.
 - **Table cells no longer duplicate words when they wrap.** `wrapCell` emitted
   the overflowing word on both lines; it now closes the line at the break and
   carries the overflow to the next one.
